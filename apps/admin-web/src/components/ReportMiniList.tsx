@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { MapPin, Flag, AlertTriangle } from 'lucide-react';
+import { MapPin, Flag, AlertTriangle, Megaphone } from 'lucide-react';
 import { StatusBadge, PriorityBadge } from './Badge';
 import type { Report } from '@/lib/reports';
 
@@ -26,16 +26,21 @@ export function ReportMiniList({ reports, emptyText }: { reports: Report[]; empt
               <MapPin className="h-3 w-3" />
               {r.location || 'No location'}
             </p>
-            {(r.flagged || r.priorityReview) && (
+            {(r.flagged || r.priorityReview || r.alertDraftTitle) && (
               <div className="mt-1 flex flex-wrap gap-2">
                 {r.flagged && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                    <Flag className="h-3 w-3" /> Flagged by AI
+                    <Flag className="h-3 w-3" /> Needs your review
                   </span>
                 )}
                 {r.priorityReview && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700">
                     <AlertTriangle className="h-3 w-3" /> Confirm priority
+                  </span>
+                )}
+                {r.alertDraftTitle && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
+                    <Megaphone className="h-3 w-3" /> Alert suggested
                   </span>
                 )}
               </div>

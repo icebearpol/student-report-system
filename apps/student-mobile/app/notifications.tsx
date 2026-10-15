@@ -83,8 +83,8 @@ export default function NotificationsScreen() {
     setSelected(allSelected ? [] : items.map((n) => n.id));
   };
 
-  const open = (item: AppNotification) => {
-    if (!item.reportId) return;
+    const open = (item: AppNotification) => {
+    if (!item.reportId || item.type === 'announcement') return;
     router.push((item.type === 'reply' ? `/chat/${item.reportId}` : `/report/${item.reportId}`) as any);
   };
 

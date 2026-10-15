@@ -17,6 +17,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { signup } from '@/lib/auth';
 import { TermsModal } from '@/components/TermsModal';
+import { checkSignup } from '@/lib/auth';
+import { setSignupDraft } from '@/lib/signupDraft';
 
 export default function SignupScreen() {
   const [termsVisible, setTermsVisible] = useState(false);
@@ -29,27 +31,31 @@ export default function SignupScreen() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSignup = async () => {
+    const handleSignup = async () => {
     if (!email.trim() || !password || !confirmPassword) {
       Alert.alert('Missing fields', 'Fill in all fields.');
       return;
     }
+    if (password.length < 6) {
+      Alert.alert('Password too short', 'Your password must be at least 6 characters.');
+      return;
+    }
     if (password !== confirmPassword) {
-      Alert.alert('Passwords don\'t match', 'Check your password and confirmation.');
+      Alert.alert("Passwords don't match", 'Check your password and confirmation.');
       return;
     }
     setSubmitting(true);
     try {
-      const name = email.split('@')[0];
-      await signup(name, email.trim(), password);
-      router.replace({ pathname: '/verify-email', params: { from: 'signup' } } as any);
+      await checkSignup(email.trim());
+      setSignupDraft(email.trim(), password);
+      router.push('/complete-profile');
     } catch (error: any) {
       Alert.alert('Signup failed', error?.message || 'Please try again.');
     } finally {
       setSubmitting(false);
     }
   };
-
+  
   return (
     <LinearGradient
       colors={['#0F172A', '#0891B2', '#ECFEFF', '#ECFEFF']}

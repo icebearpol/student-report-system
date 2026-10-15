@@ -1,29 +1,16 @@
 import { Router } from 'express';
-import { body, validationResult } from 'express-validator';
-import { Request, Response, NextFunction } from 'express';
 import { requireAuth } from '../middleware/auth';
-import { completeProfile } from '../controllers/user.controller';
+import { completeProfile } from '../controllers/profile.controller';
 
 const router = Router();
 
-function handleValidation(req: Request, res: Response, next: NextFunction) {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ errors: errors.array() });
+router.patch('/me/complete-profile', requireAuth, async (req, res) => {
+  try {
+    await completeProfile(req, res);
+  } catch (error) {
+    console.error('Complete profile error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
-  next();
-}
-
-router.patch(
-  '/me/complete-profile',
-  requireAuth,
-  [
-    body('username').notEmpty().withMessage('Username is required').trim(),
-    body('studentId').optional({ checkFalsy: true }).trim(),
-    body('role').isIn(['STUDENT', 'PROFESSOR', 'PREFER_NOT_TO_SAY']),
-  ],
-  handleValidation,
-  completeProfile
-);
+});
 
 export default router;

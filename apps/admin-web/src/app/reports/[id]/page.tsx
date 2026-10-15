@@ -1,5 +1,5 @@
 'use client';
-import { AdminChat } from '@/components/AdminChat';
+
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -9,7 +9,6 @@ import {
   Calendar,
   User,
   UserCheck,
-  MessageSquare,
   Sparkles,
   Megaphone,
   ShieldCheck,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { StatusBadge, PriorityBadge } from '@/components/Badge';
+import { AdminChat } from '@/components/AdminChat';
 import {
   getReportById,
   updateReport,
@@ -52,7 +52,7 @@ const PRIORITY_RANK: Record<string, number> = { low: 0, medium: 1, high: 2, urge
 const AI_LABELS: Record<string, { text: string; style: string }> = {
   clean: { text: 'Looks like a genuine report', style: 'bg-green-50 text-green-700' },
   needs_review: { text: 'Flagged for review', style: 'bg-amber-50 text-amber-700' },
-  unchecked: { text: 'Not checked by AI', style: 'bg-slate-100 text-slate-600' },
+  unchecked: { text: 'Not checked automatically', style: 'bg-slate-100 text-slate-600' },
 };
 
 function formatDateTime(iso: string) {
@@ -87,8 +87,6 @@ export default function ReportDetailPage() {
       .catch((e) => setError(e.message || 'Could not load this report.'))
       .finally(() => setLoading(false));
   }, [params.id]);
-
-
 
   const handleError = (e: any) => {
     if (e?.message === 'SESSION_EXPIRED') {
@@ -128,10 +126,9 @@ export default function ReportDetailPage() {
 
   const openAlertForm = () => {
     if (!report) return;
-    const where = report.location ? `${report.location}: ` : '';
     setAlertForm({
-      title: report.title.slice(0, 80),
-      message: `${where}${report.description}`.slice(0, 280),
+      title: report.alertDraftTitle || '',
+      message: report.alertDraftMessage || '',
       severity: 'warning',
       hours: '72',
     });
@@ -142,8 +139,8 @@ export default function ReportDetailPage() {
     if (!report) return;
     run(async () => {
       await publishAlert(report.id, {
-        title: alertForm.title,
-        message: alertForm.message,
+        title: alertForm.title.trim(),
+        message: alertForm.message.trim(),
         severity: alertForm.severity,
         hours: Number(alertForm.hours),
       });
@@ -184,12 +181,6 @@ export default function ReportDetailPage() {
     });
   };
 
-  const handleRestore = () => {
-    if (!report) return;
-    run(() => restoreReport(report.id));
-  };
-
-
   if (loading) {
     return (
       <DashboardLayout>
@@ -219,6 +210,8 @@ export default function ReportDetailPage() {
   const removed = !!report.removedAt;
   const inputClass =
     'w-full rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-900 focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-400';
+  const draftIsLoaded = !!report.alertDraftTitle && alertForm.title === report.alertDraftTitle;
+  const alertReady = alertForm.title.trim().length >= 3 && alertForm.message.trim().length >= 3;
 
   return (
     <DashboardLayout>
@@ -237,7 +230,7 @@ export default function ReportDetailPage() {
               <button
                 type="button"
                 disabled={updating}
-                onClick={handleRestore}
+                onClick={() => run(() => restoreReport(report.id))}
                 className="mt-3 inline-flex items-center gap-2 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100 disabled:opacity-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -255,6 +248,13 @@ export default function ReportDetailPage() {
               <StatusBadge status={report.status} />
               {report.priority && <PriorityBadge priority={report.priority as any} />}
             </div>
+          </div>
+
+          <div className="mt-6 rounded-2xl border border-l-8 border-[#bfe6f0] border-l-[#46C3DB] bg-gradient-to-r from-[#eaf8fc] to-white p-6 shadow-sm">
+            <p className="text-xs font-bold uppercase tracking-widest text-[#0A3C58]">What's the problem</p>
+            <p className="mt-2 whitespace-pre-wrap text-lg font-medium leading-relaxed text-slate-900">
+              {report.description}
+            </p>
           </div>
 
           <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -293,11 +293,6 @@ export default function ReportDetailPage() {
             </div>
           </div>
 
-          <div className="mt-8">
-            <h2 className="text-lg font-semibold text-slate-900">Description</h2>
-            <p className="mt-2 leading-relaxed text-slate-700">{report.description}</p>
-          </div>
-
           {report.imageUrl && (
             <div className="mt-6">
               <h2 className="text-lg font-semibold text-slate-900">Photo Evidence</h2>
@@ -312,13 +307,13 @@ export default function ReportDetailPage() {
           <div className="mt-8 rounded-lg border border-slate-200 p-4">
             <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
               <Sparkles className="h-5 w-5 text-slate-400" />
-              AI Review
+              Automated Review
             </h2>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <span className={`rounded-full px-3 py-1 text-xs font-medium ${ai.style}`}>{ai.text}</span>
               {report.aiSuggestedPriority && (
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">
-                  AI suggests: {PRIORITY_LABELS[report.aiSuggestedPriority] || report.aiSuggestedPriority}
+                  Suggested priority: {PRIORITY_LABELS[report.aiSuggestedPriority] || report.aiSuggestedPriority}
                 </span>
               )}
             </div>
@@ -326,19 +321,21 @@ export default function ReportDetailPage() {
             {report.flagged && (
               <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
                 <p>{report.flagReason || 'This report was flagged for manual review.'}</p>
-                <p className="mt-1 text-xs">Other students cannot see this report until you dismiss the flag.</p>
-                <button
-                  type="button"
-                  disabled={updating}
-                  onClick={() => run(() => updateReport(report.id, { dismissFlag: true }))}
-                  className="mt-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                >
-                  Looks fine — dismiss flag
-                </button>
+                <p className="mt-1 text-xs">Other students cannot see this report until you approve it.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={updating}
+                    onClick={() => run(() => updateReport(report.id, { dismissFlag: true }))}
+                    className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    Looks genuine — approve
+                  </button>
+                </div>
               </div>
             )}
             <p className="mt-3 text-xs text-slate-400">
-              The AI is a first-pass filter and can be wrong. You make the final call.
+              Automated review is a first pass and can be wrong in both directions. You make the final call.
             </p>
           </div>
 
@@ -389,9 +386,6 @@ export default function ReportDetailPage() {
                 </p>
                 <p><span className="font-medium">Email:</span> {author.email}</p>
                 <p><span className="font-medium">Student ID:</span> {author.studentId || 'Not provided'}</p>
-                <p>
-                  <span className="font-medium">School email verified:</span> {author.emailVerified ? 'Yes' : 'No'}
-                </p>
                 <p>
                   <span className="font-medium">Urgent strikes:</span> {author.urgentStrikes ?? 0}
                   {author.urgentBlocked ? ' — Urgent option is turned off for this user' : ''}
@@ -475,12 +469,20 @@ export default function ReportDetailPage() {
                 Campus Alert
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Nothing is sent to students until you publish it here. Check that the report is genuine first.
+                Nothing reaches students until you publish it. Suggested wording is only a draft, and you decide.
               </p>
 
               {report.alert ? (
                 <div className="mt-3 rounded-lg bg-green-50 p-3 text-sm text-green-800">
-                  <p className="font-medium">Published: {report.alert.title}</p>
+                                    <p className="font-medium">
+                    {report.alert.auto ? 'Published automatically: ' : 'Published: '}
+                    {report.alert.title}
+                  </p>
+                  {report.alert.auto && (
+                    <p className="mt-1 text-xs">
+                      This was sent to students without waiting for you. If it is wrong, retract it. Your decision is final and is recorded.
+                    </p>
+                  )}
                   <p className="mt-1">{report.alert.body}</p>
                   <p className="mt-1 text-xs">
                     {report.alert.expiresAt ? `Expires ${formatDateTime(report.alert.expiresAt)}` : 'No expiry'}
@@ -496,23 +498,32 @@ export default function ReportDetailPage() {
                 </div>
               ) : alertOpen ? (
                 <div className="mt-3 space-y-3">
-                  {report.flagged && (
-                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-                      This report is flagged. Review it before publishing.
+                  {draftIsLoaded && (
+                    <p className="rounded-lg bg-violet-50 p-3 text-xs text-violet-800">
+                      Drafted automatically from this report. Check every word before publishing.
                     </p>
                   )}
+                  {report.flagged && (
+                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                      This report is flagged. Publishing an alert approves the report and makes it visible to students.
+                    </p>
+                  )}
+                  <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+                    This message goes to every student. Say only what they need to know: what, where, and what to do.
+                    Don't include names or copy the reporter's wording.
+                  </p>
                   <input
                     type="text"
                     value={alertForm.title}
                     onChange={(e) => setAlertForm({ ...alertForm, title: e.target.value })}
-                    placeholder="Alert title"
+                    placeholder="Short title, e.g. Wet floor near the Admin Building"
                     maxLength={80}
                     className={inputClass}
                   />
                   <textarea
                     value={alertForm.message}
                     onChange={(e) => setAlertForm({ ...alertForm, message: e.target.value })}
-                    placeholder="What should students know?"
+                    placeholder="What should students know or do?"
                     maxLength={300}
                     rows={3}
                     className={inputClass}
@@ -541,7 +552,7 @@ export default function ReportDetailPage() {
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      disabled={updating}
+                      disabled={updating || !alertReady}
                       onClick={handlePublish}
                       className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
                     >
@@ -556,25 +567,52 @@ export default function ReportDetailPage() {
                     </button>
                   </div>
                 </div>
+              ) : report.alertDraftTitle ? (
+                <div className="mt-3 rounded-lg border border-violet-200 bg-violet-50 p-4">
+                  <p className="flex items-center gap-2 text-sm font-semibold text-violet-800">
+                    <Sparkles className="h-4 w-4" />
+                    Suggested campus alert
+                  </p>
+                  <p className="mt-2 text-sm font-medium text-slate-800">{report.alertDraftTitle}</p>
+                  <p className="text-sm text-slate-600">{report.alertDraftMessage}</p>
+                  <p className="mt-2 text-xs text-violet-700">This is only a draft. Nothing is sent until you publish.</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={openAlertForm}
+                      className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700"
+                    >
+                      Review & publish
+                    </button>
+                    <button
+                      type="button"
+                      disabled={updating}
+                      onClick={() => run(() => updateReport(report.id, { dismissAlertDraft: true }))}
+                      className="rounded-lg border border-violet-300 bg-white px-4 py-2 text-sm font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+                    >
+                      Dismiss suggestion
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <button
                   type="button"
                   onClick={openAlertForm}
                   className="mt-3 rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  Publish as campus alert
+                  Write a campus alert
                 </button>
               )}
             </div>
           )}
 
-{report.authorId ? (
-  <AdminChat reportId={report.id} />
-) : (
-  <p className="mt-8 text-sm text-slate-400">
-    This report was submitted without an account, so there is no one to message.
-  </p>
-)}
+          {report.authorId ? (
+            <AdminChat reportId={report.id} />
+          ) : (
+            <p className="mt-8 text-sm text-slate-400">
+              This report was submitted without an account, so there is no one to message.
+            </p>
+          )}
 
           {error && <div className="mt-6 rounded-lg bg-[#ffdad6] px-4 py-3 text-sm text-[#93000a]">{error}</div>}
 
@@ -603,8 +641,8 @@ export default function ReportDetailPage() {
                 Remove report
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                For false or abusive reports. It's hidden from students, any campus alert is retracted, the reporter is
-                notified with your reason, and you can restore it later.
+                For false or abusive reports, including ones that passed automatic verification
+                campus alert is retracted, the reporter is notified with your reason, and you can restore it later.
               </p>
               {removeOpen ? (
                 <div className="mt-3 space-y-3">

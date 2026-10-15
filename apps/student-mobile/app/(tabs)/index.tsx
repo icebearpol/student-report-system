@@ -7,7 +7,7 @@ import { REPORT_CATEGORY_LABELS } from '@campus/shared-types';
 import { getCurrentUser, AuthUser } from '@/lib/auth';
 import { timeAgo } from '@/lib/format';
 import { getAllReports, getAnonymousReportIds, Report } from '@/lib/reports';
-import { NotificationBell } from '@/components/notificationBell';
+import { NotificationBell } from '@/components/NotificationBell';
 import { SideDrawer } from '@/components/SideDrawer';
 import { theme } from '@/constants/theme';
 

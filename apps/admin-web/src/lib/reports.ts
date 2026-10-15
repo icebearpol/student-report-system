@@ -20,6 +20,7 @@ export interface ReportAlert {
   body: string;
   severity: string;
   expiresAt?: string | null;
+  auto?: boolean;
   createdAt: string;
 }
 
@@ -44,6 +45,8 @@ export interface Report {
   aiSuggestedPriority?: string | null;
   flagged?: boolean;
   flagReason?: string | null;
+  alertDraftTitle?: string | null;
+  alertDraftMessage?: string | null;
   removedAt?: string | null;
   removedReason?: string | null;
   createdAt: string;
@@ -120,7 +123,7 @@ export function getReportById(id: string): Promise<Report> {
 
 export function updateReport(
   id: string,
-  data: { status?: string; assignedTo?: string; priority?: Priority; dismissFlag?: boolean }
+  data: { status?: string; assignedTo?: string; priority?: Priority; dismissFlag?: boolean; dismissAlertDraft?: boolean }
 ): Promise<Report> {
   return call<Report>(`/reports/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 }
@@ -191,4 +194,57 @@ export function getRemovedReports(): Promise<{ retentionDays: number; items: Rem
 
 export function deleteRemovedPermanently(id: string): Promise<void> {
   return call<void>(`/admin/removed/${id}`, { method: 'DELETE' });
+}
+
+export type InsightsPeriod = 'today' | 'week' | 'month' | 'year';
+
+export interface InsightsCount {
+  key: string;
+  label: string;
+  count: number;
+  percent: number;
+}
+
+export interface Insights {
+  period: InsightsPeriod;
+  label: string;
+  generatedAt: string;
+  source: 'smart' | 'basic';
+  totals: {
+    reports: number;
+    previous: number;
+    change: number | null;
+    open: number;
+    inReview: number;
+    resolved: number;
+    resolutionRate: number;
+    avgResolutionHours: number | null;
+    heldForReview: number;
+    removed: number;
+  };
+  byCategory: InsightsCount[];
+  byPriority: InsightsCount[];
+  locations: { name: string; count: number }[];
+  themes: { name: string; count: number }[];
+  trend: { label: string; count: number }[];
+  reporters: {
+    trusted: { id: string; name: string; genuine: number; resolved: number }[];
+    attention: { id: string; name: string; removed: number; strikes: number; total: number }[];
+  };
+  review: {
+    checked: number;
+    verified: number;
+    sentToAdmin: number;
+    unavailable: number;
+    removedAfterVerified: number;
+    approvedAfterReview: number;
+    removedAfterReview: number;
+    agreementRate: number | null;
+  };
+  backlog: { open: number; oldestDays: number };
+  narrative: { headline: string; insights: string[]; recommendations: string[]; watch: string[] };
+}
+
+export function getInsights(period: InsightsPeriod, refresh = false): Promise<Insights> {
+  return call<Insights>(`/admin/insights?period=${period}${refresh ? '&refresh=1' : ''}`);
 }

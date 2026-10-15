@@ -44,24 +44,38 @@ export function logout() {
   document.cookie = `campus_token=; Path=/; Max-Age=0`;
 }
 
-export async function login(email: string, password: string): Promise<AuthUser> {
+async function post(path: string, payload: unknown, fallback: string): Promise<any> {
   if (!API_BASE) {
     throw new Error('The app is not connected to the server yet.');
   }
-  const res = await fetch(`${API_BASE}/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Check that the backend is running.');
+  }
+
   const text = await res.text();
   if (!res.ok) {
-    let message = 'Login failed.';
+    let message = fallback;
     try {
-      message = JSON.parse(text).error || message;
+      const parsed = JSON.parse(text);
+      if (typeof parsed.error === 'string') message = parsed.error;
+      else if (Array.isArray(parsed.errors) && parsed.errors[0]?.path === 'email') message = 'Please enter a valid email address.';
+      else if (Array.isArray(parsed.errors) && parsed.errors[0]?.path === 'password') message = 'Your password must be at least 6 characters.';
     } catch {}
     throw new Error(message);
   }
-  const data = JSON.parse(text);
+  return JSON.parse(text);
+}
+
+export async function login(email: string, password: string): Promise<AuthUser> {
+  const data = await post('/auth/login', { email, password }, 'Login failed.');
   const user: AuthUser = data.user ?? data;
   if (user.role !== 'admin') {
     throw new Error('This account does not have admin access.');
@@ -70,23 +84,9 @@ export async function login(email: string, password: string): Promise<AuthUser> 
   return user;
 }
 
-export async function signup(name: string, email: string, password: string): Promise<AuthUser> {
-  if (!API_BASE) {
-    throw new Error('The app is not connected to the server yet.');
-  }
-  const res = await fetch(`${API_BASE}/auth/admin-signup`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, email, password }),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    let message = 'Signup failed.';
-    try {
-      message = JSON.parse(text).error || message;
-    } catch {}
-    throw new Error(message);
-  }
-
-  return login(email, password);
+export async function adminSignup(name: string, email: string, password: string, adminCode: string): Promise<AuthUser> {
+  const data = await post('/auth/admin-signup', { name, email, password, adminCode }, 'Sign-up failed.');
+  const user: AuthUser = data.user ?? data;
+  saveSession(user);
+  return user;
 }

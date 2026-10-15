@@ -3,9 +3,9 @@ import { body, validationResult } from 'express-validator';
 import { requireAuth } from '../middleware/auth';
 import {
   signup,
+  adminSignup,
+  checkSignup,
   login,
-  verifyEmail,
-  resendCode,
   me,
   changePassword,
   deleteAccount,
@@ -32,6 +32,8 @@ const wrap = (fn: Handler) => async (req: Request, res: Response) => {
   }
 };
 
+router.post('/check-signup', [body('email').isEmail().normalizeEmail()], handleValidation, wrap(checkSignup));
+
 router.post(
   '/signup',
   [
@@ -44,21 +46,23 @@ router.post(
 );
 
 router.post(
+  '/admin-signup',
+  [
+    body('email').isEmail().normalizeEmail(),
+    body('password').isLength({ min: 6 }),
+    body('name').optional({ checkFalsy: true }).trim().escape(),
+  ],
+  handleValidation,
+  wrap(adminSignup)
+);
+
+router.post(
   '/login',
   [body('email').isEmail().normalizeEmail(), body('password').notEmpty()],
   handleValidation,
   wrap(login)
 );
 
-router.post(
-  '/verify-email',
-  requireAuth,
-  [body('code').isLength({ min: 6, max: 6 }).isNumeric()],
-  handleValidation,
-  wrap(verifyEmail)
-);
-
-router.post('/resend-code', requireAuth, wrap(resendCode));
 router.get('/me', requireAuth, wrap(me));
 router.post('/change-password', requireAuth, wrap(changePassword));
 router.post('/delete-account', requireAuth, wrap(deleteAccount));

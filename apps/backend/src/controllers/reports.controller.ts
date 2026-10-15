@@ -1,9 +1,8 @@
-import fs from 'fs';
-import path from 'path';
 import { Request, Response } from 'express';
 import type { Prisma, ReportStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { analyzeReport, aiRequired, type ModerationResult } from '../lib/aiModeration';
+import { aiRequired, type ModerationResult } from '../lib/aiModeration';
+import { moderate, blockedMessage, removeUpload, UNAVAILABLE_MESSAGE } from '../lib/moderate';
 
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
 const RANK: Record<string, number> = { low: 0, medium: 1, high: 2, urgent: 3 };
@@ -13,14 +12,12 @@ const SEVERITIES = ['info', 'warning', 'danger'];
 const STATUS_TEXT: Record<string, string> = { pending: 'Pending', in_review: 'In Review', resolved: 'Resolved' };
 const DAILY_URGENT_LIMIT = 2;
 const STRIKE_LIMIT = 3;
+const EDIT_WINDOW_MS = 20 * 60 * 1000;
 
 const REPORT_WINDOW_MS = 10 * 60 * 1000;
 const REPORT_LIMIT_USER = 5;
 const REPORT_LIMIT_GUEST = 3;
 const reportHits = new Map<string, number[]>();
-
-const AI_CACHE_MS = 30 * 60 * 1000;
-const aiCache = new Map<string, { result: ModerationResult; at: number }>();
 
 const PUBLIC_AUTHOR = { select: { id: true, fullName: true, username: true } };
 const ADMIN_AUTHOR = {
@@ -69,6 +66,8 @@ function serialize(report: any, req: Request) {
     delete out.urgentStrikeApplied;
     delete out.removedAt;
     delete out.removedReason;
+    delete out.alertDraftTitle;
+    delete out.alertDraftMessage;
     if (report.anonymous && !owner) {
       out.authorId = null;
       out.author = null;
@@ -97,12 +96,6 @@ function validCoordinate(value: unknown) {
   return typeof value === 'number' && value >= 0 && value <= 1 ? value : undefined;
 }
 
-function removeUpload(imageUrl?: string | null) {
-  if (!imageUrl || !imageUrl.startsWith('/uploads/')) return;
-  const file = path.join(process.cwd(), 'uploads', path.basename(imageUrl));
-  fs.promises.unlink(file).catch(() => {});
-}
-
 function recentReports(key: string) {
   const now = Date.now();
   const recent = (reportHits.get(key) || []).filter((t) => now - t < REPORT_WINDOW_MS);
@@ -118,29 +111,64 @@ function recordReport(key: string) {
   recentReports(key).push(Date.now());
 }
 
-async function moderate(input: {
-  title: string;
-  description: string;
-  category: string;
-  location: string;
-  imageUrl?: string | null;
-}): Promise<ModerationResult> {
-  const key = `${input.imageUrl || ''}|${input.title}|${input.description}|${input.category}|${input.location}`;
-  const hit = aiCache.get(key);
-  if (hit && Date.now() - hit.at < AI_CACHE_MS) return hit.result;
+const AUTO_ALERTS = (process.env.AUTO_ALERTS || 'true').toLowerCase() !== 'false';
+const AUTO_ALERT_HOURLY_CAP = 3;
+const AUTO_ALERT_HOURS = 24;
 
-  const result = await analyzeReport(input);
-  console.log(
-    `[ai] status=${result.status} suggested=${result.suggestedPriority ?? '-'} reason=${result.flagReason ?? '-'} | ${result.summary}`
-  );
+async function announceVerified(
+  report: { id: string; title: string; authorId: string | null },
+  author: { emailVerified: boolean; urgentBlocked: boolean } | null,
+  ai: ModerationResult
+) {
+  try {
+    if (report.authorId) {
+      await prisma.notification.create({
+        data: {
+          userId: report.authorId,
+          type: 'status',
+          title: 'Report verified',
+          body: `Your report "${report.title}" was verified and is now visible to other students.`,
+          severity: 'info',
+          reportId: report.id,
+        },
+      });
+    }
 
-  if (result.status !== 'unchecked') {
-    if (aiCache.size > 200) aiCache.delete(aiCache.keys().next().value as string);
-    aiCache.set(key, { result, at: Date.now() });
+    if (!AUTO_ALERTS || !author || !author.emailVerified || author.urgentBlocked) return;
+    if (!ai.alertTitle || !ai.alertMessage) return;
+    if (ai.suggestedPriority !== 'high' && ai.suggestedPriority !== 'urgent') return;
+
+    const recent = await prisma.notification.count({
+      where: {
+        userId: null,
+        type: 'announcement',
+        auto: true,
+        createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+      },
+    });
+    if (recent >= AUTO_ALERT_HOURLY_CAP) return;
+
+    await prisma.notification.create({
+      data: {
+        userId: null,
+        type: 'announcement',
+        title: ai.alertTitle,
+        body: ai.alertMessage,
+        severity: ai.suggestedPriority === 'urgent' ? 'danger' : 'warning',
+        reportId: report.id,
+        expiresAt: new Date(Date.now() + AUTO_ALERT_HOURS * 60 * 60 * 1000),
+        auto: true,
+      },
+    });
+    await prisma.report.update({
+      where: { id: report.id },
+      data: { alertDraftTitle: null, alertDraftMessage: null },
+    });
+    await prisma.auditLog.create({ data: { action: 'alert_auto_published', detail: ai.alertTitle } });
+  } catch (error) {
+    console.error('[notify] could not send notifications:', error);
   }
-  return result;
 }
-
 export async function getAllReports(req: Request, res: Response) {
   const where: Prisma.ReportWhereInput = isAdmin(req)
     ? req.query.includeRemoved === '1'
@@ -181,7 +209,7 @@ export async function createReport(req: Request, res: Response) {
       return res.status(403).json({ error: 'Urgent reports need a signed-in school account. Please choose High priority or sign in.' });
     }
     if (!author.emailVerified && author.role !== 'ADMIN') {
-      return res.status(403).json({ error: 'Verify your school email before marking a report as Urgent.' });
+      return res.status(403).json({ error: 'Urgent reports are limited to school accounts. Please choose High priority.' });
     }
     if (author.urgentBlocked) {
       return res.status(403).json({ error: 'Urgent reporting is turned off for your account because earlier urgent reports were not confirmed. Please use High priority.' });
@@ -206,10 +234,8 @@ export async function createReport(req: Request, res: Response) {
     imageUrl,
   });
 
-  if (ai.failed && aiRequired && requested !== 'high' && requested !== 'urgent') {
-    return res.status(429).json({
-      error: 'Our AI checker is busy right now, so your report could not be verified. Please wait a moment and press Submit again.',
-    });
+  if (ai.failed && aiRequired) {
+    return res.status(429).json({ error: UNAVAILABLE_MESSAGE });
   }
 
   if (ai.status === 'blocked') {
@@ -217,15 +243,13 @@ export async function createReport(req: Request, res: Response) {
     await prisma.auditLog.create({
       data: { userId: author?.id, action: 'ai_blocked_report', detail: ai.flagReason || ai.summary },
     });
-    return res.status(422).json({
-      error: 'This report could not be accepted because the photo or description looks inappropriate. Please submit a clear photo of the actual campus issue.',
-    });
+    return res.status(422).json({ error: blockedMessage(ai) });
   }
 
   if (ai.status === 'needs_review' && confirmFlagged !== true) {
     return res.status(200).json({
       needsConfirmation: true,
-      reason: ai.flagReason || 'This does not look like a genuine campus issue.',
+      reason: ai.flagReason || 'We could not confirm a campus problem from your photo.',
       summary: ai.summary,
     });
   }
@@ -251,7 +275,7 @@ export async function createReport(req: Request, res: Response) {
 
   if (flagged) {
     const extra = ai.failed
-      ? 'The AI check was unavailable, so an administrator will verify this report before it is shown to other students.'
+      ? 'Automatic verification was unavailable, so an administrator will review this report before it is shown to other students.'
       : 'An administrator will review this report before it is shown to other students.';
     notice = notice ? `${notice} ${extra}` : extra;
   }
@@ -274,24 +298,48 @@ export async function createReport(req: Request, res: Response) {
     aiSuggestedPriority: ai.suggestedPriority,
     flagged,
     flagReason: ai.flagReason,
+    alertDraftTitle: ai.status === 'clean' ? ai.alertTitle ?? null : null,
+    alertDraftMessage: ai.status === 'clean' ? ai.alertMessage ?? null : null,
   };
 
   const created = await prisma.report.create({ data });
   recordReport(limitKey);
+
+  if (ai.status === 'clean' && !flagged) {
+    await announceVerified({ id: created.id, title: created.title, authorId: created.authorId }, author, ai);
+  }
+
   res.status(201).json({ ...serialize(created, req), notice });
 }
 
 export async function upvoteReport(req: Request, res: Response) {
   const { id } = req.params;
+  const userId = req.user?.sub;
+
+  if (!userId) {
+    return res.status(401).json({ error: 'Please sign in with your school account to upvote.' });
+  }
+
   const report = await prisma.report.findFirst({ where: { id, ...visibleWhere(req) } });
   if (!report) {
     return res.status(404).json({ error: 'Report not found' });
   }
-  if (req.user && report.authorId === req.user.sub) {
+  if (report.authorId === userId) {
     return res.status(403).json({ error: "You can't upvote your own report." });
   }
-  const updated = await prisma.report.update({ where: { id }, data: { upvotes: { increment: 1 } } });
-  res.status(200).json({ id: updated.id, upvotes: updated.upvotes });
+
+  try {
+    const [, updated] = await prisma.$transaction([
+      prisma.reportUpvote.create({ data: { userId, reportId: id } }),
+      prisma.report.update({ where: { id }, data: { upvotes: { increment: 1 } } }),
+    ]);
+    return res.status(200).json({ id: updated.id, upvotes: updated.upvotes });
+  } catch (error: any) {
+    if (error?.code === 'P2002') {
+      return res.status(409).json({ error: 'You already upvoted this report.' });
+    }
+    throw error;
+  }
 }
 
 export async function deleteReport(req: Request, res: Response) {
@@ -317,7 +365,7 @@ export async function deleteReport(req: Request, res: Response) {
 
 export async function updateReport(req: Request, res: Response) {
   const { id } = req.params;
-  const { status, assignedTo, priority, dismissFlag } = req.body;
+  const { status, assignedTo, priority, dismissFlag, dismissAlertDraft } = req.body;
 
   const report = await prisma.report.findUnique({ where: { id } });
   if (!report) {
@@ -332,6 +380,8 @@ export async function updateReport(req: Request, res: Response) {
       return res.status(400).json({ error: 'Invalid status.' });
     }
     data.status = status as ReportStatus;
+    if (status === 'resolved' && report.status !== 'resolved') data.resolvedAt = new Date();
+    if (status !== 'resolved' && report.status === 'resolved') data.resolvedAt = null;
   }
 
   if (assignedTo !== undefined) {
@@ -360,7 +410,22 @@ export async function updateReport(req: Request, res: Response) {
     data.flagReason = null;
   }
 
+  if (dismissAlertDraft === true) {
+    data.alertDraftTitle = null;
+    data.alertDraftMessage = null;
+  }
+
   await prisma.report.update({ where: { id }, data });
+
+  if (dismissFlag === true && report.aiStatus === 'needs_review') {
+    await prisma.auditLog.create({
+      data: {
+        userId: req.user!.sub,
+        action: 'ai_overruled',
+        detail: `Flag dismissed on "${report.title}" (AI said: ${report.flagReason || 'needs review'})`,
+      },
+    });
+  }
 
   if (strikeAuthorId) {
     const striked = await prisma.user.update({
@@ -413,7 +478,10 @@ export async function removeReport(req: Request, res: Response) {
     return res.status(400).json({ error: 'This report is already removed.' });
   }
 
-  await prisma.report.update({ where: { id }, data: { removedAt: new Date(), removedReason: reason } });
+  await prisma.report.update({
+    where: { id },
+    data: { removedAt: new Date(), removedReason: reason, alertDraftTitle: null, alertDraftMessage: null },
+  });
   await prisma.notification.deleteMany({ where: { reportId: id, userId: null, type: 'announcement' } });
 
   if (report.authorId) {
@@ -435,6 +503,16 @@ export async function removeReport(req: Request, res: Response) {
       detail: `"${report.title}" (${report.author?.email || 'guest'}) - ${reason}`,
     },
   });
+
+  if (report.aiStatus === 'clean') {
+    await prisma.auditLog.create({
+      data: {
+        userId: req.user!.sub,
+        action: 'ai_overruled',
+        detail: `Removed "${report.title}" although the AI marked it genuine`,
+      },
+    });
+  }
 
   res.status(200).json(await loadReport(req, id));
 }
@@ -471,8 +549,6 @@ async function loadReportForChat(req: Request, res: Response) {
   }
   return report;
 }
-
-const EDIT_WINDOW_MS = 20 * 60 * 1000;
 
 function shapeComment(c: any, userId: string, fromAdmin: boolean) {
   const mine = c.authorId === userId;
@@ -610,6 +686,12 @@ export async function publishAlert(req: Request, res: Response) {
   const alert = await prisma.notification.create({
     data: { userId: null, type: 'announcement', title, body: message, severity, reportId: report.id, expiresAt },
   });
+
+  await prisma.report.update({
+    where: { id: report.id },
+    data: { alertDraftTitle: null, alertDraftMessage: null, flagged: false, flagReason: null },
+  });
+
   await prisma.auditLog.create({
     data: { userId: req.user!.sub, action: 'alert_published', detail: title },
   });
@@ -618,8 +700,24 @@ export async function publishAlert(req: Request, res: Response) {
 }
 
 export async function retractAlert(req: Request, res: Response) {
+  const existing = await prisma.notification.findFirst({
+    where: { reportId: req.params.id, userId: null, type: 'announcement' },
+    orderBy: { createdAt: 'desc' },
+  });
+
   await prisma.notification.deleteMany({
     where: { reportId: req.params.id, userId: null, type: 'announcement' },
   });
+
+  if (existing) {
+    await prisma.auditLog.create({
+      data: {
+        userId: req.user!.sub,
+        action: existing.auto ? 'ai_overruled' : 'alert_retracted',
+        detail: existing.auto ? `Retracted an automatic alert: ${existing.title}` : existing.title,
+      },
+    });
+  }
+
   res.status(200).json({ success: true });
 }

@@ -13,18 +13,23 @@ type SideTab = 'removed' | 'activity';
 
 const AUDIT_LABELS: Record<string, string> = {
   emergency_contact: 'Contacted campus staff',
-  ai_blocked_report: 'Report blocked by AI',
+  ai_blocked_report: 'Report blocked by automatic check',
+  ai_rejected_report: 'Report rejected by automatic check',
   urgent_downgraded: 'Urgent claim downgraded',
   alert_published: 'Campus alert published',
+  alert_auto_published: 'Campus alert published automatically',
+  alert_retracted: 'Campus alert retracted',
   strikes_reset: 'Strikes reset',
   report_removed: 'Report removed',
   report_restored: 'Report restored',
   report_deleted_permanently: 'Report deleted permanently',
   reports_purged: 'Old removed reports deleted automatically',
+  ai_overruled: 'Admin overruled the automatic check',
+  admin_account_created: 'Admin account created',
 };
 
 const MAIN_HINTS: Record<MainTab, string> = {
-  review: 'Flagged by the AI, or an urgent claim waiting for your confirmation.',
+  review: 'Held for your approval, an urgent claim waiting for confirmation, or a suggested campus alert.',
   queue: 'Ranked by priority, capped community upvotes, and age so older reports eventually rise.',
   resolved: 'The most recently resolved reports.',
 };
@@ -121,7 +126,7 @@ export default function DashboardPage() {
   const needsReview = useMemo(
     () =>
       reports
-        .filter((r) => r.status !== 'resolved' && (r.flagged || r.priorityReview))
+          .filter((r) => r.status !== 'resolved' && (r.flagged || r.priorityReview || !!r.alertDraftTitle))
         .sort((a, b) => reportScore(b) - reportScore(a)),
     [reports]
   );

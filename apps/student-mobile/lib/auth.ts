@@ -18,6 +18,7 @@ export type Action = 'login' | 'signup' | 'profile' | 'upvote' | 'report' | 'cha
 const LS_TOKEN = 'campus_token';
 const LS_USER = 'campus_user';
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE;
+const ROLE_VALUES = ['student', 'professor', 'prefer_not_to_say'];
 
 export function friendlyMessage(status: number, body: string, action: Action): string {
   let parsed: any = null;
@@ -42,6 +43,7 @@ export function friendlyMessage(status: number, body: string, action: Action): s
   if (status === 409 && typeof parsed?.error === 'string') return parsed.error;
   if (status >= 500) return 'Something went wrong on our end. Please try again in a moment.';
   if (typeof parsed?.error === 'string') return parsed.error;
+  if (typeof parsed?.message === 'string') return parsed.message;
   return 'Something went wrong. Please try again.';
 }
 
@@ -95,21 +97,53 @@ export async function login(email: string, password: string): Promise<AuthUser> 
   return data;
 }
 
-export async function signup(name: string, email: string, password: string): Promise<AuthUser> {
+export async function checkSignup(email: string): Promise<void> {
+  await request(
+    '/auth/check-signup',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) },
+    'signup'
+  );
+}
+
+export async function signup(input: {
+  email: string;
+  password: string;
+  username: string;
+  studentId?: string;
+  role?: string;
+  name?: string;
+}): Promise<AuthUser> {
   const data = await request(
     '/auth/signup',
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, email, password }) },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...input, name: input.name || input.email.split('@')[0] }),
+    },
     'signup'
   );
   await saveSession(data);
   return data;
 }
 
-export async function completeProfile(input: {
-  username: string;
-  studentId?: string;
-  role: string;
-}): Promise<AuthUser> {
+export async function completeProfile(
+  usernameOrInput: string | { username: string; studentId?: string; role?: string },
+  studentIdArg?: string,
+  roleArg?: string
+): Promise<AuthUser> {
+  let input: { username: string; studentId?: string; role?: string };
+
+  if (typeof usernameOrInput === 'string') {
+    const rest = [studentIdArg, roleArg].filter((v): v is string => typeof v === 'string');
+    input = {
+      username: usernameOrInput,
+      role: rest.find((v) => ROLE_VALUES.includes(v.trim().toLowerCase().replace(/[\s-]+/g, '_'))) || 'STUDENT',
+      studentId: rest.find((v) => !ROLE_VALUES.includes(v.trim().toLowerCase().replace(/[\s-]+/g, '_'))) || '',
+    };
+  } else {
+    input = usernameOrInput;
+  }
+
   const token = await getToken();
   const data = await request(
     '/users/me/complete-profile',
@@ -169,9 +203,10 @@ export async function resendVerification(): Promise<boolean> {
 
 export async function upvoteReport(reportId: string): Promise<void> {
   const token = await getToken();
+  if (!token) throw new Error('Please sign in with your school account to upvote.');
   await request(
     `/reports/${reportId}/upvote`,
-    { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : undefined },
+    { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
     'upvote'
   );
 }

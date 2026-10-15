@@ -262,3 +262,39 @@ export async function checkDuplicates(input: {
     'report'
   );
 }
+
+export interface PrecheckResult {
+  moderation: {
+    status: 'clean' | 'needs_review' | 'blocked' | 'unavailable' | 'skipped';
+    message?: string;
+    canSubmit?: boolean;
+    canAppeal?: boolean;
+  };
+  duplicate: {
+    available: boolean;
+    match?: DuplicateMatch | null;
+    confidence?: number;
+    reason?: string;
+  };
+}
+
+export async function precheckReport(input: {
+  title: string;
+  description: string;
+  location: string;
+  category: string;
+  imageUrl?: string;
+  mapX?: number;
+  mapY?: number;
+}): Promise<PrecheckResult> {
+  const token = await getToken();
+  return request(
+    '/reports/precheck',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(input),
+    },
+    'report'
+  );
+}

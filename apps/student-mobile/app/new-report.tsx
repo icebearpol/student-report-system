@@ -22,7 +22,7 @@ import type { ReportCategory, ReportPriority } from '@campus/shared-types';
 import { REPORT_CATEGORY_LABELS, REPORT_PRIORITY_LABELS } from '@campus/shared-types';
 import { theme } from '@/constants/theme';
 import { upvoteReport, getCurrentUser, refreshMe } from '@/lib/auth';
-import { createReport, getAllReports, rememberAnonymousReport, uploadPhotoBase64, checkDuplicates, Report, DuplicateMatch } from '@/lib/reports';
+import { createReport, getAllReports, rememberAnonymousReport, uploadPhotoBase64, precheckReport, Report, DuplicateMatch } from '@/lib/reports';
 import { consumePendingPin } from '@/lib/mapPickerStore';
 
 const categories = Object.keys(REPORT_CATEGORY_LABELS) as ReportCategory[];
@@ -36,11 +36,11 @@ const OVERLAY_TEXT: Record<Exclude<Overlay, null>, { title: string; sub: string 
   upload: { title: 'Uploading your photo...', sub: 'Sending it to the server.' },
   similar: {
     title: 'Looking for similar reports...',
-    sub: 'Our AI is checking whether someone already reported this problem.',
+    sub: 'Checking whether someone already reported this problem.',
   },
   check: {
-    title: 'Checking your report...',
-    sub: 'Our AI is making sure this is a genuine campus issue. This can take a few seconds.',
+    title: 'Verifying your report...',
+    sub: 'We are checking the photo and looking for similar reports. This usually takes a few seconds.',
   },
 };
 
@@ -154,10 +154,7 @@ export default function NewReportScreen() {
           'Urgent reporting is turned off for your account because earlier urgent reports were not confirmed. Please use High priority.'
         );
       } else {
-        Alert.alert('Verify your school email', 'Urgent reports are limited to accounts with a verified school email.', [
-          { text: 'Not now', style: 'cancel' },
-          { text: 'Verify', onPress: () => router.push('/verify-email' as any) },
-        ]);
+        Alert.alert('Urgent not available', 'Urgent reports are limited to school accounts. You can choose High priority instead.');
       }
       return;
     }
@@ -217,17 +214,27 @@ export default function NewReportScreen() {
     setStep((s) => (s + 1) as 1 | 2 | 3);
   };
 
+    const failSubmit = (error: any) => {
+    setOverlay(null);
+    setSubmitting(false);
+    if (error?.message?.includes('session has expired')) {
+      Alert.alert('Session expired', 'Please log in again to continue.', [
+        { text: 'OK', onPress: () => router.replace('/login') },
+      ]);
+    } else {
+      Alert.alert('Submission failed', error?.message || 'Could not submit your report. Please try again.');
+    }
+  };
+
   const actuallySubmit = async (confirmFlagged = false) => {
     setSubmitting(true);
-    const needsUpload = !!photoData && !(uploaded.current && uploaded.current.uri === photoUri);
-    setOverlay(needsUpload ? 'upload' : 'check');
-
     try {
       let imageUrl: string | undefined;
       if (photoData) {
         if (uploaded.current && uploaded.current.uri === photoUri) {
           imageUrl = uploaded.current.url;
         } else {
+          setOverlay('upload');
           imageUrl = await uploadPhotoBase64(photoData.base64, photoData.mime);
           uploaded.current = { uri: photoUri, url: imageUrl };
         }
@@ -267,19 +274,11 @@ export default function NewReportScreen() {
       const base = anonymous ? 'Your anonymous report has been submitted.' : 'Your report has been submitted successfully.';
       finish(created.notice ? `${base}\n\n${created.notice}` : base);
     } catch (error: any) {
-      setOverlay(null);
-      setSubmitting(false);
-      if (error?.message?.includes('session has expired')) {
-        Alert.alert('Session expired', 'Please log in again to continue.', [
-          { text: 'OK', onPress: () => router.replace('/login') },
-        ]);
-      } else {
-        Alert.alert('Submission failed', error?.message || 'Could not submit your report. Please try again.');
-      }
+      failSubmit(error);
     }
   };
 
-  const handleSubmit = async () => {
+    const handleSubmit = async () => {
     if (!title.trim() || !description.trim() || !location.trim()) {
       Alert.alert('Missing Fields', 'Please fill in all required fields including building name.');
       return;
@@ -290,55 +289,100 @@ export default function NewReportScreen() {
       return;
     }
 
-        const rulesCheck = async () => {
-      const existingReports = await getAllReports();
-      const match = findLikelyDuplicate({ title, location, category }, existingReports);
-      if (!match) return false;
-      setDupReport(match.report);
-      setDupReason(match.reason);
-      setDupBadge('Keyword match');
-      return true;
-    };
-
-    setOverlay('similar');
-    let found = false;
+    setSubmitting(true);
     try {
-      const result = await checkDuplicates({
+      let imageUrl: string | undefined;
+      if (uploaded.current && uploaded.current.uri === photoUri) {
+        imageUrl = uploaded.current.url;
+      } else {
+        setOverlay('upload');
+        imageUrl = await uploadPhotoBase64(photoData.base64, photoData.mime);
+        uploaded.current = { uri: photoUri, url: imageUrl };
+      }
+
+      setOverlay('check');
+      const result = await precheckReport({
         title,
         description,
         location,
         category,
+        imageUrl,
         ...(mapX !== null && mapY !== null ? { mapX, mapY } : {}),
       });
-      if (result.available) {
-        if (result.match) {
-          setDupReport(result.match);
-          setDupReason(result.reason || 'This looks like the same problem as an existing report.');
-          setDupBadge(`AI match • ${Math.round((result.confidence || 0) * 100)}% sure`);
-          found = true;
+
+      setOverlay(null);
+      setSubmitting(false);
+
+      const verdict = result.moderation;
+
+      if (verdict.status === 'unavailable') {
+        if (verdict.canSubmit) {
+          Alert.alert('Verification is busy', verdict.message || 'An administrator will review your report first.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Submit for admin review', onPress: () => actuallySubmit() },
+          ]);
+        } else {
+          Alert.alert('Verification unavailable', verdict.message || 'Please try again in a minute.');
         }
-      } else {
-        found = await rulesCheck();
+        return;
       }
-    } catch {
-      try {
-        found = await rulesCheck();
-      } catch {}
-    }
-    setOverlay(null);
 
-    if (found) {
-      setShowAI(true);
-      return;
-    }
+      if (verdict.status === 'blocked') {
+        uploaded.current = null;
+        Alert.alert("This can't be submitted", verdict.message || 'Please submit a clear photo of the actual campus issue.');
+        return;
+      }
 
-    await actuallySubmit();
+      if (verdict.status === 'needs_review') {
+        Alert.alert(
+          'Please double-check your report',
+          `Here's what we noticed: ${verdict.message}\n\nIf you think this is a mistake, you can still send it to an administrator to review.`,
+          [
+            { text: 'Go back and edit', style: 'cancel' },
+            { text: 'Send to admin', onPress: () => actuallySubmit(true) },
+          ]
+        );
+        return;
+      }
+
+      const dup = result.duplicate;
+      if (dup.available && dup.match) {
+        setDupReport(dup.match);
+        setDupReason(dup.reason || 'This looks like the same problem as an existing report.');
+        setDupBadge(`Likely match • ${Math.round((dup.confidence || 0) * 100)}%`);
+        setShowAI(true);
+        return;
+      }
+
+      if (!dup.available) {
+        try {
+          const existing = await getAllReports();
+          const match = findLikelyDuplicate({ title, location, category }, existing);
+          if (match) {
+            setDupReport(match.report);
+            setDupReason(match.reason);
+            setDupBadge('Keyword match');
+            setShowAI(true);
+            return;
+          }
+        } catch {}
+      }
+
+      await actuallySubmit();
+    } catch (error: any) {
+      failSubmit(error);
+    }
+  };
 
   const handleUpvoteExisting = async () => {
     if (!dupReport) return;
     try {
       await upvoteReport(dupReport.id);
-    } catch {}
+    } catch (error: any) {
+      setShowAI(false);
+      Alert.alert('Could not upvote', error?.message || 'Please try again.');
+      return;
+    }
     setShowAI(false);
     if (Platform.OS === 'web') {
       setSuccessMessage('Thanks for upvoting the existing report.');
@@ -534,7 +578,7 @@ export default function NewReportScreen() {
               })}
             </View>
             <Text style={styles.helper}>
-              Urgent is only for immediate danger and needs a verified school account. Administrators confirm every urgent report.
+              Urgent is only for immediate danger and needs a signed-in school account. Administrators confirm every urgent report.
             </Text>
           </View>
         )}
@@ -598,7 +642,7 @@ export default function NewReportScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.aiTitle}>This might already be reported</Text>
-                                <Text style={styles.aiSub}>{dupReason}</Text>
+                <Text style={styles.aiSub}>{dupReason}</Text>
                 {!!dupBadge && <Text style={styles.aiBadge}>{dupBadge}</Text>}
               </View>
             </View>
@@ -704,7 +748,7 @@ const styles = StyleSheet.create({
   aiIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   aiTitle: { fontWeight: '600', color: theme.colors.text, fontSize: 16 },
   aiSub: { color: theme.colors.textSecondary, fontSize: 12, marginTop: 4 },
-    aiBadge: { alignSelf: 'flex-start', marginTop: 8, backgroundColor: '#e7f6fa', color: theme.colors.primary, fontSize: 11, fontWeight: '700', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
+  aiBadge: { alignSelf: 'flex-start', marginTop: 8, backgroundColor: '#e7f6fa', color: theme.colors.primary, fontSize: 11, fontWeight: '700', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
   dupCard: { backgroundColor: theme.colors.surface, borderRadius: 12, padding: 12, marginTop: 14, borderWidth: 1, borderColor: theme.colors.border },
   dupCardTitle: { fontSize: 14, fontWeight: '700', color: theme.colors.text },
   dupCardDesc: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 4 },
@@ -713,7 +757,7 @@ const styles = StyleSheet.create({
   aiPrimaryText: { color: '#fff', fontWeight: '600' },
   aiSecondary: { height: 44, borderRadius: 22, borderWidth: 2, borderColor: '#a5eeff', alignItems: 'center', justifyContent: 'center', marginTop: 10 },
   aiSecondaryText: { color: theme.colors.primary, fontWeight: '600' },
-    loadingOverlay: {
+  loadingOverlay: {
     position: 'absolute',
     top: 0,
     left: 0,
@@ -729,4 +773,4 @@ const styles = StyleSheet.create({
   loadingCard: { width: '100%', maxWidth: 320, backgroundColor: '#fff', borderRadius: 22, padding: 24, alignItems: 'center', gap: 10 },
   loadingTitle: { fontSize: 16, fontWeight: '800', color: theme.colors.text, marginTop: 6, textAlign: 'center' },
   loadingSub: { fontSize: 12.5, color: theme.colors.textSecondary, textAlign: 'center', lineHeight: 18 },
-})}
+});

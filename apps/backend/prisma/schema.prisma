@@ -38,6 +38,7 @@ model User {
   urgentStrikes     Int       @default(0) @map("urgent_strikes")
   urgentBlocked     Boolean   @default(false) @map("urgent_blocked")
   createdAt         DateTime  @default(now()) @map("created_at")
+  upvoteRecords ReportUpvote[]
 
   reports       Report[]
   comments      ReportComment[]
@@ -69,6 +70,10 @@ model Report {
   aiSuggestedPriority String?      @map("ai_suggested_priority")
   flagged             Boolean      @default(false)
   flagReason          String?      @map("flag_reason")
+  resolvedAt          DateTime?      @map("resolved_at")
+  upvoteRecords       ReportUpvote[]
+  alertDraftTitle     String?      @map("alert_draft_title")
+  alertDraftMessage   String?      @map("alert_draft_message")
   removedAt           DateTime?    @map("removed_at")
   removedReason       String?      @map("removed_reason")
   createdAt           DateTime     @default(now()) @map("created_at")
@@ -106,7 +111,7 @@ model Notification {
   severity  String    @default("info")
   expiresAt DateTime? @map("expires_at")
   createdAt DateTime  @default(now()) @map("created_at")
-
+  auto Boolean @default(false)
   userId String? @map("user_id")
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -126,4 +131,16 @@ model AuditLog {
   user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@map("audit_logs")
+}
+
+model ReportUpvote {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  reportId  String   @map("report_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report    Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, reportId])
+  @@map("report_upvotes")
 }

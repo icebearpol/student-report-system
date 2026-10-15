@@ -4,12 +4,13 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { LayoutDashboard, FileText, Trash2, LogOut } from 'lucide-react';
+import { LayoutDashboard, FileText, BarChart3, Trash2, LogOut } from 'lucide-react';
 import { getCurrentUser, logout, AuthUser } from '@/lib/auth';
 
 const navItems = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/reports', label: 'Reports', icon: FileText },
+  { href: '/insights', label: 'Insights', icon: BarChart3 },
   { href: '/trash', label: 'Removed', icon: Trash2 },
 ];
 

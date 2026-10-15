@@ -2,95 +2,240 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { BrandLogo } from '@/components/BrandLogo';
-import { User, Mail, Lock, LockKeyhole, Eye, EyeOff, ArrowRight } from 'lucide-react';
-import { signup } from '@/lib/auth';
-import { TermsModal } from '@/components/TermsModal';
+import Image from 'next/image';
+import { User, Mail, Lock, KeyRound, Eye, EyeOff, ArrowRight, X } from 'lucide-react';
+import { adminSignup } from '@/lib/auth';
 
 export default function SignupPage() {
   const router = useRouter();
-  const [fullName, setFullName] = useState('');
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [show, setShow] = useState(false);
-  const [terms, setTerms] = useState(false);
+  const [adminCode, setAdminCode] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [agree, setAgree] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (password !== confirm) { setError('Passwords do not match'); return; }
-    if (!terms) { setError('Please accept Privacy Policy and Terms'); return; }
-    setError(''); setLoading(true);
+    setError('');
+
+    if (password.length < 6) {
+      setError('Your password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirm) {
+      setError("Your passwords don't match.");
+      return;
+    }
+    if (!agree) {
+      setError('Please agree to the Privacy Policy and Terms of Service.');
+      return;
+    }
+
+    setLoading(true);
     try {
-      await signup(fullName || email.split('@')[0], email, password);
+      await adminSignup(name.trim(), email.trim(), password, adminCode.trim());
       router.push('/');
-    } catch (err: any) { setError(err.message); } finally { setLoading(false); }
+    } catch (err: any) {
+      setError(err.message || 'Sign-up failed.');
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#E8F7FB]">
-      <header className="flex w-full flex-col items-center justify-center gap-2 pb-6 pt-10">
-        <BrandLogo variant="header" />
-      </header>
-      <main className="flex-1 flex flex-col justify-end md:justify-center px-6 md:px-0">
-        <div className="bg-white w-full md:max-w-md mx-auto rounded-t-[36px] md:rounded-[36px] shadow-[0_-4px_40px_rgba(10,60,88,0.08)] px-6 pt-10 pb-8 flex flex-col gap-8">
-          <div className="flex flex-col gap-1 text-center">
-            <h2 className="text-xl font-semibold text-[#0a3c58]">Create Account</h2>
-            <p className="text-sm text-[#42474d]">Join the community and help see change on campus.</p>
+    <div className="min-h-screen bg-[#E8F7FB] px-6 py-10 flex flex-col items-center">
+      <Image
+        src="/campusfix-full-logo.png"
+        width={200}
+        height={176}
+        alt="CampusFix"
+        className="mb-4 h-auto w-[170px] object-contain"
+        priority
+      />
+
+      <div className="login-card relative z-20 mx-auto w-full max-w-md rounded-[36px] bg-white px-6 pb-8 pt-8 shadow-[0_8px_32px_rgba(10,60,88,0.12)]">
+        <div className="mb-6 text-center">
+          <h1 className="text-[24px] font-semibold text-[#0A3C58]">Create Admin Account</h1>
+          <p className="mt-1 text-[15px] text-[#42474d]">You need the admin access code to register.</p>
+        </div>
+
+        <form className="space-y-4" onSubmit={onSubmit}>
+          {error && <div className="rounded-lg bg-[#ffdad6] px-4 py-3 text-sm text-[#93000a]">{error}</div>}
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[#42474d]">Full Name</label>
+            <div className="input-field-custom flex h-14 items-center px-4">
+              <User className="mr-3 h-5 w-5 shrink-0 text-[#42474d]" />
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+                type="text"
+                placeholder="Your full name"
+                className="h-full w-full border-none bg-transparent p-0 text-[#101e21] placeholder:text-[#72787e] focus:outline-none focus:ring-0"
+              />
+            </div>
           </div>
-          <form onSubmit={onSubmit} className="flex flex-col gap-4">
-            {error && <div className="rounded-lg bg-[#ffdad6] text-[#93000a] text-sm px-4 py-3">{error}</div>}
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium text-[#42474d] ml-2">Full Name</label>
-              <div className="flex items-center bg-[#E8F7FB]/50 border border-[#0a3c58]/20 rounded-lg px-4 py-3 input-focus-ring">
-                <User className="h-5 w-5 text-[#72787e] mr-3" />
-                <input value={fullName} onChange={(e)=>setFullName(e.target.value)} required placeholder="Jane Doe" className="w-full bg-transparent border-none p-0 text-[#101e21] placeholder:text-[#c2c7ce] focus:ring-0 focus:outline-none" />
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[#42474d]">Admin Email</label>
+            <div className="input-field-custom flex h-14 items-center px-4">
+              <Mail className="mr-3 h-5 w-5 shrink-0 text-[#42474d]" />
+              <input
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                type="email"
+                placeholder="Admin Email"
+                className="h-full w-full border-none bg-transparent p-0 text-[#101e21] placeholder:text-[#72787e] focus:outline-none focus:ring-0"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[#42474d]">Password</label>
+            <div className="input-field-custom flex h-14 items-center px-4">
+              <Lock className="mr-3 h-5 w-5 shrink-0 text-[#42474d]" />
+              <input
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                type={showPassword ? 'text' : 'password'}
+                placeholder="At least 6 characters"
+                className="h-full w-full border-none bg-transparent p-0 text-[#101e21] placeholder:text-[#72787e] focus:outline-none focus:ring-0"
+              />
+              <button type="button" onClick={() => setShowPassword(!showPassword)} className="-mr-2 p-2 text-[#42474d] hover:text-[#0A3C58]">
+                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[#42474d]">Confirm Password</label>
+            <div className="input-field-custom flex h-14 items-center px-4">
+              <Lock className="mr-3 h-5 w-5 shrink-0 text-[#42474d]" />
+              <input
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                required
+                type={showConfirm ? 'text' : 'password'}
+                placeholder="Repeat your password"
+                className="h-full w-full border-none bg-transparent p-0 text-[#101e21] placeholder:text-[#72787e] focus:outline-none focus:ring-0"
+              />
+              <button type="button" onClick={() => setShowConfirm(!showConfirm)} className="-mr-2 p-2 text-[#42474d] hover:text-[#0A3C58]">
+                {showConfirm ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[#42474d]">Admin Access Code</label>
+            <div className="input-field-custom flex h-14 items-center px-4">
+              <KeyRound className="mr-3 h-5 w-5 shrink-0 text-[#42474d]" />
+              <input
+                value={adminCode}
+                onChange={(e) => setAdminCode(e.target.value)}
+                required
+                type="password"
+                placeholder="Ask the system owner for this code"
+                className="h-full w-full border-none bg-transparent p-0 text-[#101e21] placeholder:text-[#72787e] focus:outline-none focus:ring-0"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-start gap-3 pt-1 text-sm text-[#42474d]">
+            <input
+              type="checkbox"
+              checked={agree}
+              onChange={(e) => setAgree(e.target.checked)}
+              className="mt-0.5 h-5 w-5 shrink-0 rounded border-[#c2c7ce]"
+            />
+            <span>
+              I agree to the{' '}
+              <button type="button" onClick={() => setTermsOpen(true)} className="font-semibold text-[#0A3C58] underline underline-offset-2">
+                Privacy Policy
+              </button>{' '}
+              and{' '}
+              <button type="button" onClick={() => setTermsOpen(true)} className="font-semibold text-[#0A3C58] underline underline-offset-2">
+                Terms of Service
+              </button>
+              .
+            </span>
+          </label>
+
+          <button
+            disabled={loading}
+            type="submit"
+            className="flex h-14 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#0A3C58] to-[#46C3DB] font-semibold text-white shadow-md transition-transform active:scale-[0.98] disabled:opacity-60"
+          >
+            {loading ? 'Creating account…' : 'Create Account'} <ArrowRight className="h-4 w-4" />
+          </button>
+        </form>
+
+        <p className="mt-6 text-center text-sm text-[#42474d]">
+          Already have an account?{' '}
+          <Link href="/login" className="font-semibold text-[#46C3DB] hover:text-[#0A3C58]">
+            Sign In
+          </Link>
+        </p>
+      </div>
+
+      {termsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setTermsOpen(false)}>
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-[#0A3C58]">Privacy Policy & Terms of Service</h2>
+              <button type="button" onClick={() => setTermsOpen(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 max-h-80 space-y-4 overflow-y-auto pr-2 text-sm leading-relaxed text-slate-600">
+              <div>
+                <h3 className="font-semibold text-slate-800">Privacy Policy</h3>
+                <p className="mt-1">
+                  CampusFix collects the information students provide when creating an account (school email, username,
+                  optional student ID) and the reports they submit. Reports marked anonymous hide a student's name from
+                  other students, but administrators can see which account sent a report so false or abusive reports can
+                  be addressed. Photos and report text are screened by an AI service to detect inappropriate or unrelated
+                  submissions, and an administrator makes the final decision. Calls to campus staff made through the app
+                  are logged with the caller's account.
+                </p>
+              </div>
+              <div>
+                <h3 className="font-semibold text-slate-800">Administrator responsibilities</h3>
+                <p className="mt-1">
+                  Administrators can view reporter identities, photos and messages. This access is only for handling
+                  campus reports. Do not share, copy or misuse student information. Report removals, alerts and priority
+                  changes are recorded in the activity log.
+                </p>
+              </div>
+              <div>
+                <h3 className="font-semibold text-slate-800">Terms of Service</h3>
+                <p className="mt-1">
+                  CampusFix is provided for reporting and tracking campus maintenance, safety and IT issues. Admin
+                  accounts are for authorized school personnel only. Misuse of the system may result in the account being
+                  removed. This is a student capstone project provided as-is.
+                </p>
               </div>
             </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium text-[#42474d] ml-2">Admin Email</label>
-              <div className="flex items-center bg-[#E8F7FB]/50 border border-[#0a3c58]/20 rounded-lg px-4 py-3 input-focus-ring">
-                <Mail className="h-5 w-5 text-[#72787e] mr-3" />
-                <input value={email} onChange={(e)=>setEmail(e.target.value)} required type="email" placeholder="jane.doe@university.edu" className="w-full bg-transparent border-none p-0 text-[#101e21] placeholder:text-[#c2c7ce] focus:ring-0 focus:outline-none" />
-              </div>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium text-[#42474d] ml-2">Password</label>
-              <div className="flex items-center bg-[#E8F7FB]/50 border border-[#0a3c58]/20 rounded-lg px-4 py-3 input-focus-ring">
-                <Lock className="h-5 w-5 text-[#72787e] mr-3" />
-                <input value={password} onChange={(e)=>setPassword(e.target.value)} required type={show? 'text':'password'} placeholder="••••••••" className="w-full bg-transparent border-none p-0 text-[#101e21] focus:ring-0 focus:outline-none" />
-                <button type="button" onClick={()=>setShow(!show)} className="ml-2 text-[#72787e]">{show? <EyeOff className="h-5 w-5"/>: <Eye className="h-5 w-5"/>}</button>
-              </div>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium text-[#42474d] ml-2">Confirm Password</label>
-              <div className="flex items-center bg-[#E8F7FB]/50 border border-[#0a3c58]/20 rounded-lg px-4 py-3 input-focus-ring">
-                <LockKeyhole className="h-5 w-5 text-[#72787e] mr-3" />
-                <input value={confirm} onChange={(e)=>setConfirm(e.target.value)} required type="password" placeholder="••••••••" className="w-full bg-transparent border-none p-0 text-[#101e21] focus:ring-0 focus:outline-none" />
-              </div>
-            </div>
-            <div className="flex items-start gap-3 mt-2">
-              <input id="terms" type="checkbox" checked={terms} onChange={(e)=>setTerms(e.target.checked)} required className="w-6 h-6 rounded-md border-[#72787e] text-[#46C3DB] focus:ring-[#46C3DB] bg-[#E8F7FB]/50" />
-              <label htmlFor="terms" className="text-sm text-[#42474d] leading-tight">
-                I agree to the{' '}
-                <button type="button" onClick={() => setTermsOpen(true)} className="text-[#0A3C58] font-medium hover:underline">Privacy Policy</button>
-                {' '}and{' '}
-                <button type="button" onClick={() => setTermsOpen(true)} className="text-[#0A3C58] font-medium hover:underline">Terms of Service</button>.
-              </label>
-            </div>
-            <button disabled={loading} type="submit" className="mt-4 w-full h-[56px] rounded-full bg-gradient-to-r from-[#0A3C58] to-[#46C3DB] text-white font-semibold shadow-md flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-60">
-              {loading?'Creating…':'Create Account'} <ArrowRight className="h-4 w-4" />
+
+            <button
+              type="button"
+              onClick={() => setTermsOpen(false)}
+              className="mt-5 w-full rounded-lg bg-[#0A3C58] py-2.5 text-sm font-medium text-white hover:bg-[#0c4a6c]"
+            >
+              Close
             </button>
-          </form>
-          <div className="text-center">
-            <p className="text-sm text-[#42474d]">Already have an account? <Link href="/login" className="text-[#46C3DB] font-semibold hover:text-[#0a3c58]">Sign In</Link></p>
           </div>
         </div>
-      </main>
-      <TermsModal open={termsOpen} onClose={() => setTermsOpen(false)} />
+      )}
     </div>
   );
 }

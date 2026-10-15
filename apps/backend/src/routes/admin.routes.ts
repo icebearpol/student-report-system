@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { requireAdmin } from '../middleware/requireAdmin';
 import { listRemoved, deletePermanently } from '../controllers/trash.controller';
+import { getInsights } from '../controllers/insights.controller';
 
 const router = Router();
 
@@ -21,6 +22,15 @@ router.get('/audit', async (req, res) => {
     res.status(200).json(logs);
   } catch (error) {
     console.error('Audit error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.get('/insights', async (req, res) => {
+  try {
+    await getInsights(req, res);
+  } catch (error) {
+    console.error('Insights error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

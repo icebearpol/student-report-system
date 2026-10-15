@@ -4,7 +4,7 @@ import { requireAuth } from '../middleware/auth';
 import { optionalAuth } from '../middleware/optionalAuth';
 import { requireAdmin } from '../middleware/requireAdmin';
 import * as reports from '../controllers/reports.controller';
-import { checkDuplicates } from '../controllers/duplicates.controller';
+import { precheck } from '../controllers/duplicates.controller';
 
 const router = Router();
 
@@ -28,7 +28,7 @@ const wrap = (fn: Handler) => async (req: Request, res: Response) => {
 };
 
 router.get('/', optionalAuth, wrap(reports.getAllReports));
-router.post('/duplicates', optionalAuth, wrap(checkDuplicates));
+router.post('/precheck', optionalAuth, wrap(precheck));
 router.get('/:id', optionalAuth, wrap(reports.getReportById));
 
 router.post(
