@@ -58,7 +58,7 @@ export async function deletePermanently(req: Request, res: Response) {
   }
 
   await prisma.report.delete({ where: { id: report.id } });
-  removeUpload(report.imageUrl);
+  [report.imageUrl, ...report.imageUrls].forEach((url) => removeUpload(url));
   await prisma.auditLog.create({
     data: {
       userId: req.user!.sub,
@@ -77,7 +77,7 @@ export async function purgeExpired() {
 
   for (const report of expired) {
     await prisma.report.delete({ where: { id: report.id } });
-    removeUpload(report.imageUrl);
+    [report.imageUrl, ...report.imageUrls].forEach((url) => removeUpload(url));
   }
   await prisma.auditLog.create({
     data: {

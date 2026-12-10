@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import type { Role } from '@prisma/client';
+import { checkUsername } from '../lib/username';
 import { prisma } from '../lib/prisma';
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
@@ -14,7 +15,6 @@ const ADMIN_WINDOW_MS = 15 * 60 * 1000;
 const ADMIN_MAX_TRIES = 5;
 const adminHits = new Map<string, number[]>();
 
-export const USERNAME_PATTERN = /^[A-Za-z0-9_.-]{3,24}$/;
 
 console.log(
   ALLOWED_DOMAIN
@@ -75,20 +75,21 @@ export function parseRole(value: unknown): Role | null {
 export function readProfile(body: any):
   | { error: string }
   | { username: string; studentId: string | null; role: Role } {
-  const username = typeof body.username === 'string' ? body.username.trim() : '';
+  const checked = checkUsername(typeof body.username === 'string' ? body.username : '');
+  if ('error' in checked) {
+    return { error: checked.error };
+  }
+
   const studentId = typeof body.studentId === 'string' ? body.studentId.trim() : '';
   const role = parseRole(body.role);
 
-  if (!USERNAME_PATTERN.test(username)) {
-    return { error: 'Usernames must be 3 to 24 characters and use only letters, numbers, dots, dashes or underscores.' };
-  }
   if (studentId.length > 20) {
     return { error: 'That student ID is too long.' };
   }
   if (!role) {
     return { error: 'Please choose a valid role.' };
   }
-  return { username, studentId: studentId || null, role };
+  return { username: checked.username, studentId: studentId || null, role };
 }
 
 async function syncVerified(user: any) {

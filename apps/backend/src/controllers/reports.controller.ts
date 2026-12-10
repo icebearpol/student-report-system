@@ -3,6 +3,7 @@ import type { Prisma, ReportStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { aiRequired, type ModerationResult } from '../lib/aiModeration';
 import { moderate, blockedMessage, removeUpload, UNAVAILABLE_MESSAGE } from '../lib/moderate';
+import { readPhotos } from '../lib/photoRules';
 
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
 const RANK: Record<string, number> = { low: 0, medium: 1, high: 2, urgent: 3 };
@@ -53,7 +54,13 @@ function visibleWhere(req: Request): Prisma.ReportWhereInput {
 function serialize(report: any, req: Request) {
   const admin = isAdmin(req);
   const owner = !!req.user && report.authorId === req.user.sub;
-  const out = { ...report };
+    const out = { ...report };
+  out.photos =
+    Array.isArray(report.imageUrls) && report.imageUrls.length > 0
+      ? report.imageUrls
+      : report.imageUrl
+      ? [report.imageUrl]
+      : [];
 
   if (!admin) {
     delete out.aiStatus;
@@ -68,6 +75,7 @@ function serialize(report: any, req: Request) {
     delete out.removedReason;
     delete out.alertDraftTitle;
     delete out.alertDraftMessage;
+    delete out.photoMeta;
     if (report.anonymous && !owner) {
       out.authorId = null;
       out.author = null;
@@ -193,7 +201,12 @@ export async function getReportById(req: Request, res: Response) {
 }
 
 export async function createReport(req: Request, res: Response) {
-  const { title, description, location, category, priority, anonymous, imageUrl, mapX, mapY, confirmFlagged } = req.body;
+  const { title, description, location, category, priority, anonymous, mapX, mapY, confirmFlagged } = req.body;
+
+  const photos = readPhotos(req.body);
+  if ('error' in photos) {
+    return res.status(422).json({ error: photos.error });
+  }
 
   const author = req.user ? await prisma.user.findUnique({ where: { id: req.user.sub } }) : null;
   const requested = PRIORITIES.includes(priority) ? (priority as string) : 'medium';
@@ -231,7 +244,7 @@ export async function createReport(req: Request, res: Response) {
     description,
     category: cleanCategory,
     location: location || '',
-    imageUrl,
+    imageUrls: photos.urls,
   });
 
   if (ai.failed && aiRequired) {
@@ -239,7 +252,7 @@ export async function createReport(req: Request, res: Response) {
   }
 
   if (ai.status === 'blocked') {
-    removeUpload(imageUrl);
+    photos.urls.forEach((url) => removeUpload(url));
     await prisma.auditLog.create({
       data: { userId: author?.id, action: 'ai_blocked_report', detail: ai.flagReason || ai.summary },
     });
@@ -249,7 +262,7 @@ export async function createReport(req: Request, res: Response) {
   if (ai.status === 'needs_review' && confirmFlagged !== true) {
     return res.status(200).json({
       needsConfirmation: true,
-      reason: ai.flagReason || 'We could not confirm a campus problem from your photo.',
+      reason: ai.flagReason || 'We could not confirm a campus problem from your photos.',
       summary: ai.summary,
     });
   }
@@ -289,7 +302,9 @@ export async function createReport(req: Request, res: Response) {
     reportedPriority: requested,
     priorityReview,
     anonymous: author ? !!anonymous : true,
-    imageUrl: typeof imageUrl === 'string' && imageUrl.startsWith('/uploads/') ? imageUrl : undefined,
+    imageUrl: photos.urls[0],
+    imageUrls: photos.urls,
+    photoMeta: photos.meta as unknown as Prisma.InputJsonValue,
     authorId: author?.id,
     mapX: validCoordinate(mapX),
     mapY: validCoordinate(mapY),
@@ -359,7 +374,7 @@ export async function deleteReport(req: Request, res: Response) {
   }
 
   await prisma.report.delete({ where: { id } });
-  removeUpload(report.imageUrl);
+  [report.imageUrl, ...report.imageUrls].forEach((url) => removeUpload(url)); 
   res.status(200).json({ success: true });
 }
 
@@ -720,4 +735,68 @@ export async function retractAlert(req: Request, res: Response) {
   }
 
   res.status(200).json({ success: true });
+}
+
+export async function holdReport(req: Request, res: Response) {
+  const { id } = req.params;
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+
+  const report = await prisma.report.findUnique({ where: { id } });
+  if (!report) {
+    return res.status(404).json({ error: 'Report not found' });
+  }
+  if (report.removedAt) {
+    return res.status(400).json({ error: 'This report is already removed.' });
+  }
+  if (report.flagged) {
+    return res.status(400).json({ error: 'This report is already hidden from students.' });
+  }
+
+  const alert = await prisma.notification.findFirst({
+    where: { reportId: id, userId: null, type: 'announcement' },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  await prisma.report.update({
+    where: { id },
+    data: {
+      flagged: true,
+      flagReason: reason
+        ? `Pulled back by an administrator: ${reason}`
+        : 'Pulled back by an administrator for another look.',
+      alertDraftTitle: null,
+      alertDraftMessage: null,
+    },
+  });
+
+  if (alert) {
+    await prisma.notification.deleteMany({
+      where: { reportId: id, userId: null, type: 'announcement' },
+    });
+  }
+
+  if (report.authorId) {
+    await prisma.notification.create({
+      data: {
+        userId: report.authorId,
+        type: 'status',
+        title: 'Report under review',
+        body: `An administrator is taking another look at your report "${report.title}". It is hidden from other students until then.`,
+        severity: 'info',
+        reportId: report.id,
+      },
+    });
+  }
+
+  const overruled = report.aiStatus === 'clean';
+  const alertNote = alert ? (alert.auto ? ' and retracted an automatic campus alert' : ' and retracted its campus alert') : '';
+  await prisma.auditLog.create({
+    data: {
+      userId: req.user!.sub,
+      action: overruled ? 'ai_overruled' : 'report_pulled_back',
+      detail: `Pulled back "${report.title}"${overruled ? ' although it passed automatic verification' : ''}${alertNote}${reason ? ` - ${reason}` : ''}`,
+    },
+  });
+
+  res.status(200).json(await loadReport(req, id));
 }

@@ -12,6 +12,7 @@ type MainTab = 'review' | 'queue' | 'resolved';
 type SideTab = 'removed' | 'activity';
 
 const AUDIT_LABELS: Record<string, string> = {
+  report_pulled_back: 'Report pulled back for review',
   emergency_contact: 'Contacted campus staff',
   ai_blocked_report: 'Report blocked by automatic check',
   ai_rejected_report: 'Report rejected by automatic check',

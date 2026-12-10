@@ -4,12 +4,14 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { LayoutDashboard, FileText, BarChart3, Trash2, LogOut } from 'lucide-react';
+import { LayoutDashboard, FileText, Eye, BarChart3, Trash2, LogOut } from 'lucide-react';
 import { getCurrentUser, logout, AuthUser } from '@/lib/auth';
+import { GlobalSearch } from '@/components/GlobalSearch';
 
 const navItems = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/reports', label: 'Reports', icon: FileText },
+  { href: '/published', label: 'Published', icon: Eye },
   { href: '/insights', label: 'Insights', icon: BarChart3 },
   { href: '/trash', label: 'Removed', icon: Trash2 },
 ];
@@ -47,6 +49,10 @@ export function Sidebar() {
           <p className="text-sm font-semibold text-slate-900">CampusFix</p>
           <p className="text-xs text-slate-500">Admin Dashboard</p>
         </div>
+      </div>
+
+      <div className="px-4 pt-4">
+        <GlobalSearch />
       </div>
 
       <nav className="flex-1 space-y-1 p-4">

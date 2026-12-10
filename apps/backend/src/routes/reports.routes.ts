@@ -43,6 +43,7 @@ router.post('/:id/upvote', optionalAuth, wrap(reports.upvoteReport));
 router.delete('/:id', requireAuth, wrap(reports.deleteReport));
 router.patch('/:id', requireAuth, requireAdmin, wrap(reports.updateReport));
 
+router.post('/:id/hold', requireAuth, requireAdmin, wrap(reports.holdReport));
 router.post('/:id/remove', requireAuth, requireAdmin, wrap(reports.removeReport));
 router.post('/:id/restore', requireAuth, requireAdmin, wrap(reports.restoreReport));
 

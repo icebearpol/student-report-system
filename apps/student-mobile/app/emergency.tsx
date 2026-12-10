@@ -4,6 +4,12 @@ import { useRouter } from 'expo-router';
 import { refreshMe, logEmergencyCall } from '@/lib/auth';
 import { theme } from '@/constants/theme';
 
+const CAMPUS_NUMBERS = {
+  security: '',
+  clinic: '',
+  admin: '',
+};
+
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
 interface Contact {
@@ -24,9 +30,30 @@ const CONTACTS: Contact[] = [
     icon: 'warning',
     gated: false,
   },
-  { id: 'security', label: 'Campus Security', description: 'Guard House / Main Gate', number: '', icon: 'shield-checkmark', gated: true },
-  { id: 'clinic', label: 'School Clinic', description: 'Medical assistance on campus', number: '', icon: 'medkit', gated: true },
-  { id: 'admin', label: 'Administration Office', description: 'General campus concerns', number: '', icon: 'business', gated: true },
+  {
+    id: 'security',
+    label: 'Campus Security',
+    description: 'Guard House / Main Gate',
+    number: CAMPUS_NUMBERS.security,
+    icon: 'shield-checkmark',
+    gated: true,
+  },
+  {
+    id: 'clinic',
+    label: 'School Clinic',
+    description: 'Medical assistance on campus',
+    number: CAMPUS_NUMBERS.clinic,
+    icon: 'medkit',
+    gated: true,
+  },
+  {
+    id: 'admin',
+    label: 'Administration Office',
+    description: 'General campus concerns',
+    number: CAMPUS_NUMBERS.admin,
+    icon: 'business',
+    gated: true,
+  },
 ];
 
 export default function EmergencyScreen() {
@@ -40,7 +67,7 @@ export default function EmergencyScreen() {
         return;
       }
     }
-    Linking.openURL(`tel:${contact.number}`);
+    Linking.openURL(`tel:${contact.number.replace(/[^\d+]/g, '')}`);
   };
 
   const confirmCall = (contact: Contact) => {
@@ -70,10 +97,7 @@ export default function EmergencyScreen() {
       return;
     }
     if (!user.emailVerified) {
-      Alert.alert('Verify your school email', 'Please verify your school email before contacting campus staff.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Verify', onPress: () => router.push('/verify-email' as any) },
-      ]);
+      Alert.alert('School account required', 'Contacting campus staff is only available to school accounts.');
       return;
     }
     confirmCall(contact);
@@ -91,7 +115,7 @@ export default function EmergencyScreen() {
       <View style={styles.noticeCard}>
         <Ionicons name="lock-closed-outline" size={16} color={theme.colors.primary} />
         <Text style={styles.noticeText}>
-          Campus staff contacts need a verified school account, and each call is logged with your account to prevent false alarms.
+          Campus staff contacts need a signed-in school account, and each call is logged with your account to prevent false alarms.
         </Text>
       </View>
 

@@ -13,7 +13,7 @@ const FAILURE_CACHE_MS = 45 * 1000;
 const cache = new Map<string, { result: ModerationResult; at: number }>();
 
 export function blockedMessage(_ai: ModerationResult) {
-  return 'This report could not be accepted because the photo or description looks inappropriate. Please submit a clear photo of the actual campus issue.';
+  return 'This report could not be accepted because a photo or the description looks inappropriate. Please submit clear photos of the actual campus issue.';
 }
 
 export function removeUpload(imageUrl?: string | null) {
@@ -28,11 +28,11 @@ export async function moderate(
     description: string;
     category: string;
     location: string;
-    imageUrl?: string | null;
+    imageUrls?: string[];
   },
   candidates: DuplicateCandidate[] = []
 ): Promise<ModerationResult> {
-  const key = `${input.imageUrl || ''}|${input.title}|${input.description}|${input.category}|${input.location}`;
+  const key = `${(input.imageUrls || []).join(',')}|${input.title}|${input.description}|${input.category}|${input.location}`;
   const hit = cache.get(key);
   if (hit) {
     const ttl = hit.result.failed ? FAILURE_CACHE_MS : SUCCESS_CACHE_MS;

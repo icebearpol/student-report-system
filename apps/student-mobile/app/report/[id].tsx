@@ -3,6 +3,7 @@ import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity
 import { useLocalSearchParams, useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { PhotoGallery, photosOf } from '@/components/PhotoGallery';
 import {
   getReportById,
   ReportDetail,
@@ -157,9 +158,7 @@ export default function ReportDetailScreen() {
 
       {isAuthor && <MessageAdminCard reportId={report.id} />}
 
-      {report.imageUrl && (
-        <Image source={{ uri: photoUrl(report.imageUrl) as string }} style={styles.photo} />
-      )}
+        <PhotoGallery photos={photosOf(report)} />
 
       <View style={styles.metaCard}>
         <View style={styles.metaRow}>

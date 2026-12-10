@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, RefreshControl, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, RefreshControl, ActivityIndicator, TextInput } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -36,6 +36,14 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [drawerVisible, setDrawerVisible] = useState(false);
+    const [homeQuery, setHomeQuery] = useState('');
+
+  const runSearch = () => {
+    const text = homeQuery.trim();
+    if (!text) return;
+    router.push({ pathname: '/(tabs)/issues', params: { q: text, t: String(Date.now()) } } as any);
+    setHomeQuery('');
+  };
 
   const load = useCallback(async () => {
     const currentUser = await getCurrentUser();
@@ -117,6 +125,23 @@ export default function HomeScreen() {
           </LinearGradient>
         </View>
 
+                <View style={styles.searchWrap}>
+          <Ionicons name="search-outline" size={18} color={theme.colors.textSecondary} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search all reports..."
+            placeholderTextColor={theme.colors.textSecondary}
+            value={homeQuery}
+            onChangeText={setHomeQuery}
+            onSubmitEditing={runSearch}
+            returnKeyType="search"
+          />
+          {homeQuery.length > 0 && (
+            <TouchableOpacity onPress={runSearch} hitSlop={8}>
+              <Ionicons name="arrow-forward-circle" size={22} color={theme.colors.primary} />
+            </TouchableOpacity>
+          )}
+        </View>
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Quick Actions</Text>
           <View style={styles.grid}>
@@ -204,6 +229,8 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dcebef', borderRadius: 16, marginHorizontal: 16, marginTop: 16, paddingHorizontal: 14, height: 48 },
+  searchInput: { flex: 1, fontSize: 14, color: theme.colors.text },
   container: { flex: 1, backgroundColor: theme.colors.background },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14, backgroundColor: theme.colors.gradientStart },
   topTitle: { color: '#fff', fontSize: 18, fontWeight: '700' },

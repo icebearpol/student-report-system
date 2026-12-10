@@ -18,6 +18,7 @@ import {
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { StatusBadge, PriorityBadge } from '@/components/Badge';
 import { AdminChat } from '@/components/AdminChat';
+import { HoldPanel } from '@/components/HoldPanel';
 import {
   getReportById,
   updateReport,
@@ -208,6 +209,7 @@ export default function ReportDetailPage() {
   const ai = AI_LABELS[report.aiStatus || 'unchecked'] || AI_LABELS.unchecked;
   const author = report.author;
   const removed = !!report.removedAt;
+  const photos = report.photos && report.photos.length > 0 ? report.photos : report.imageUrl ? [report.imageUrl] : [];
   const inputClass =
     'w-full rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-900 focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-400';
   const draftIsLoaded = !!report.alertDraftTitle && alertForm.title === report.alertDraftTitle;
@@ -293,14 +295,33 @@ export default function ReportDetailPage() {
             </div>
           </div>
 
-          {report.imageUrl && (
+                    {photos.length > 0 && (
             <div className="mt-6">
-              <h2 className="text-lg font-semibold text-slate-900">Photo Evidence</h2>
-              <img
-                src={`${FILE_BASE}${report.imageUrl}`}
-                alt="Report evidence"
-                className="mt-3 max-h-96 rounded-lg border border-slate-200"
-              />
+              <h2 className="text-lg font-semibold text-slate-900">
+                Photo Evidence <span className="text-sm font-normal text-slate-400">({photos.length})</span>
+              </h2>
+              <div className="mt-3 flex flex-wrap gap-4">
+                {photos.map((p, i) => {
+                  const meta = report.photoMeta?.[i];
+                  return (
+                    <a key={p} href={`${FILE_BASE}${p}`} target="_blank" rel="noreferrer" className="block max-w-full">
+                      <img
+                        src={`${FILE_BASE}${p}`}
+                        alt={`Evidence ${i + 1}`}
+                        className="h-60 w-auto max-w-full rounded-lg border border-slate-200 object-cover"
+                      />
+                      <p className="mt-1 text-xs text-slate-500">
+                        Photo {i + 1}
+                        {meta
+                          ? ` • ${meta.source === 'camera' ? 'taken in the app' : 'from gallery'}${
+                              meta.takenAt ? ` • ${formatDateTime(meta.takenAt)}` : ' • date unknown'
+                            }`
+                          : ''}
+                      </p>
+                    </a>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -338,7 +359,7 @@ export default function ReportDetailPage() {
               Automated review is a first pass and can be wrong in both directions. You make the final call.
             </p>
           </div>
-
+              <HoldPanel report={report} onUpdated={(next) => setReport(next)} onError={handleError} />
           <div className="mt-6 rounded-lg border border-slate-200 p-4">
             <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
               <ShieldCheck className="h-5 w-5 text-slate-400" />

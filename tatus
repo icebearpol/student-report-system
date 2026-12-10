@@ -1,0 +1,14 @@
+* [33m09a183b[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m)[m Checkpoint before cleanup
+[31m|[m * [33m2c1bec0[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m Update README.md
+[31m|[m[31m/[m  
+*   [33mb7632dd[m Merge origin/main and preserve current CampusFix implementation
+[33m|[m[34m\[m  
+[33m|[m * [33ma961dcf[m Add public map, notifications, menu, emergency, profile redesign with backend handoff seams
+[33m|[m * [33m73bc339[m Unify auth logo: transparent floating lockup, remove white card
+* [34m|[m [33m86d2b56[m[33m ([m[1;32mbackup-before-origin-sync[m[33m)[m Upload current CampusFix system: backend API, student mobile app, admin dashboard
+* [34m|[m [33mba15bf6[m Merge branch 'main' of https://github.com/icebearpol/student-report-system
+[35m|[m[34m\[m[34m|[m 
+[35m|[m * [33m88bff2e[m Updated all dashboards in the pipeline
+* [36m|[m [33me56639a[m Keyboard/safe-area fixes for login and signup
+* [36m|[m [33me774e0f[m Merge remote-tracking branch 'origin/main'
+[1;31m|[m[36m\[m[36m|[m 

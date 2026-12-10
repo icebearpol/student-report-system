@@ -22,25 +22,32 @@ import type { ReportCategory, ReportPriority } from '@campus/shared-types';
 import { REPORT_CATEGORY_LABELS, REPORT_PRIORITY_LABELS } from '@campus/shared-types';
 import { theme } from '@/constants/theme';
 import { upvoteReport, getCurrentUser, refreshMe } from '@/lib/auth';
-import { createReport, getAllReports, rememberAnonymousReport, uploadPhotoBase64, precheckReport, Report, DuplicateMatch } from '@/lib/reports';
+import { getAllReports, rememberAnonymousReport, uploadPhotoBase64, Report, DuplicateMatch } from '@/lib/reports';
+import { precheckSubmission, submitReport, PhotoMeta } from '@/lib/submit';
 import { consumePendingPin } from '@/lib/mapPickerStore';
 
 const categories = Object.keys(REPORT_CATEGORY_LABELS) as ReportCategory[];
 const priorities = Object.keys(REPORT_PRIORITY_LABELS) as ReportPriority[];
 const MAX_PHOTO_WIDTH = 1280;
+const MAX_PHOTOS = 3;
+const GALLERY_MAX_AGE_HOURS = 24;
 
-type Overlay = null | 'photo' | 'upload' | 'check' | 'similar';
+type Overlay = null | 'photo' | 'upload' | 'check';
+
+interface Photo {
+  uri: string;
+  base64: string;
+  mime: string;
+  takenAt: string | null;
+  source: 'camera' | 'gallery';
+}
 
 const OVERLAY_TEXT: Record<Exclude<Overlay, null>, { title: string; sub: string }> = {
-  photo: { title: 'Preparing your photo...', sub: 'Making it smaller so it uploads quickly.' },
-  upload: { title: 'Uploading your photo...', sub: 'Sending it to the server.' },
-  similar: {
-    title: 'Looking for similar reports...',
-    sub: 'Checking whether someone already reported this problem.',
-  },
+  photo: { title: 'Preparing your photos...', sub: 'Making them smaller so they upload quickly.' },
+  upload: { title: 'Uploading your photos...', sub: 'Sending them to the server.' },
   check: {
     title: 'Verifying your report...',
-    sub: 'We are checking the photo and looking for similar reports. This usually takes a few seconds.',
+    sub: 'We are checking the photos and looking for similar reports. This usually takes a few seconds.',
   },
 };
 
@@ -74,6 +81,29 @@ function findLikelyDuplicate(
   return null;
 }
 
+function findExifText(exif: any, key: string, depth = 0): string | null {
+  if (!exif || typeof exif !== 'object' || depth > 3) return null;
+  if (typeof exif[key] === 'string') return exif[key];
+  for (const value of Object.values(exif)) {
+    const found = findExifText(value, key, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+function readTakenAt(exif: Record<string, any> | null | undefined): string | null {
+  if (!exif) return null;
+  for (const key of ['DateTimeOriginal', 'DateTimeDigitized', 'DateTime']) {
+    const text = findExifText(exif, key);
+    if (!text) continue;
+    const m = text.match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+    if (!m) continue;
+    const date = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    if (!Number.isNaN(date.getTime())) return date.toISOString();
+  }
+  return null;
+}
+
 export default function NewReportScreen() {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -88,8 +118,7 @@ export default function NewReportScreen() {
   const [urgentBlocked, setUrgentBlocked] = useState(false);
   const [mapX, setMapX] = useState<number | null>(null);
   const [mapY, setMapY] = useState<number | null>(null);
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
-  const [photoData, setPhotoData] = useState<{ base64: string; mime: string } | null>(null);
+  const [photos, setPhotos] = useState<Photo[]>([]);
   const [showAI, setShowAI] = useState(false);
   const [dupReport, setDupReport] = useState<DuplicateMatch | null>(null);
   const [dupBadge, setDupBadge] = useState('');
@@ -97,7 +126,7 @@ export default function NewReportScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const uploaded = useRef<{ uri: string | null; url: string } | null>(null);
+  const uploaded = useRef<Map<string, string>>(new Map());
 
   const canUrgent = signedIn && verified && !urgentBlocked;
 
@@ -161,8 +190,10 @@ export default function NewReportScreen() {
     setPriority(value);
   };
 
-  const savePhoto = async (asset: ImagePicker.ImagePickerAsset) => {
-    setOverlay('photo');
+  const processAsset = async (
+    asset: ImagePicker.ImagePickerAsset,
+    source: 'camera' | 'gallery'
+  ): Promise<Photo | null> => {
     try {
       const context = ImageManipulator.manipulate(asset.uri);
       if (asset.width > MAX_PHOTO_WIDTH) {
@@ -170,25 +201,77 @@ export default function NewReportScreen() {
       }
       const rendered = await context.renderAsync();
       const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.6, base64: true });
-      if (!saved.base64) throw new Error('No image data');
-      setPhotoUri(saved.uri);
-      setPhotoData({ base64: saved.base64, mime: 'image/jpeg' });
+      if (!saved.base64) return null;
+      return {
+        uri: saved.uri,
+        base64: saved.base64,
+        mime: 'image/jpeg',
+        takenAt: source === 'camera' ? new Date().toISOString() : readTakenAt(asset.exif),
+        source,
+      };
     } catch (error) {
       console.log('Photo resize failed:', String(error));
-      if (asset.base64) {
-        setPhotoUri(asset.uri);
-        setPhotoData({ base64: asset.base64, mime: asset.mimeType || 'image/jpeg' });
-      } else {
-        Alert.alert('Photo problem', 'We could not read that photo. Please try another one.');
+      return null;
+    }
+  };
+
+  const addAssets = async (assets: ImagePicker.ImagePickerAsset[], source: 'camera' | 'gallery') => {
+    setOverlay('photo');
+    const added: Photo[] = [];
+    let noDate = 0;
+    let tooOld = 0;
+    let unreadable = 0;
+
+    try {
+      for (const asset of assets) {
+        if (photos.length + added.length >= MAX_PHOTOS) break;
+
+        if (source === 'gallery') {
+          const taken = readTakenAt(asset.exif);
+          if (!taken) {
+            noDate += 1;
+            continue;
+          }
+          const ageHours = (Date.now() - new Date(taken).getTime()) / 3600000;
+          if (ageHours > GALLERY_MAX_AGE_HOURS || ageHours < -0.2) {
+            tooOld += 1;
+            continue;
+          }
+        }
+
+        const photo = await processAsset(asset, source);
+        if (photo) added.push(photo);
+        else unreadable += 1;
       }
     } finally {
       setOverlay(null);
     }
+
+    if (added.length > 0) {
+      setPhotos((current) => [...current, ...added].slice(0, MAX_PHOTOS));
+    }
+
+    const problems: string[] = [];
+    if (noDate > 0) {
+      problems.push(`${noDate} photo${noDate === 1 ? ' has' : 's have'} no date information, so we can't confirm it is recent.`);
+    }
+    if (tooOld > 0) {
+      problems.push(`${tooOld} photo${tooOld === 1 ? ' was' : 's were'} taken more than ${GALLERY_MAX_AGE_HOURS} hours ago.`);
+    }
+    if (unreadable > 0) {
+      problems.push(`${unreadable} photo${unreadable === 1 ? ' could' : 's could'} not be read.`);
+    }
+    if (problems.length > 0) {
+      Alert.alert(
+        'Some photos were not added',
+        `${problems.join('\n')}\n\nPlease take a new photo with the camera, or choose one taken in the last ${GALLERY_MAX_AGE_HOURS} hours.`
+      );
+    }
   };
 
-  const clearPhoto = () => {
-    setPhotoUri(null);
-    setPhotoData(null);
+  const removePhoto = (uri: string) => {
+    setPhotos((current) => current.filter((p) => p.uri !== uri));
+    uploaded.current.delete(uri);
   };
 
   const takePhoto = async () => {
@@ -197,24 +280,46 @@ export default function NewReportScreen() {
       Alert.alert('Camera access needed', 'Please allow camera access in Settings to photograph the issue.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ quality: 0.5, base64: true });
-    if (!result.canceled) await savePhoto(result.assets[0]);
+    const result = await ImagePicker.launchCameraAsync({ quality: 0.5 });
+    if (!result.canceled) await addAssets(result.assets, 'camera');
   };
 
   const pickPhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.5, base64: true });
-    if (!result.canceled) await savePhoto(result.assets[0]);
+    const remaining = MAX_PHOTOS - photos.length;
+    if (remaining <= 0) return;
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.5,
+      exif: true,
+      allowsMultipleSelection: remaining > 1,
+      selectionLimit: remaining,
+    });
+    if (!result.canceled) await addAssets(result.assets, 'gallery');
   };
 
   const goNext = () => {
-    if (step === 1 && !photoData) {
-      Alert.alert('Photo required', 'Please take or choose a photo of the issue to continue.');
+    if (step === 1 && photos.length === 0) {
+      Alert.alert('Photo required', 'Please add at least one photo of the issue to continue.');
       return;
     }
     setStep((s) => (s + 1) as 1 | 2 | 3);
   };
 
-    const failSubmit = (error: any) => {
+  const ensureUploaded = async (): Promise<{ urls: string[]; meta: PhotoMeta[] }> => {
+    const urls: string[] = [];
+    for (const photo of photos) {
+      let url = uploaded.current.get(photo.uri);
+      if (!url) {
+        setOverlay('upload');
+        url = await uploadPhotoBase64(photo.base64, photo.mime);
+        uploaded.current.set(photo.uri, url);
+      }
+      urls.push(url);
+    }
+    return { urls, meta: photos.map((p) => ({ takenAt: p.takenAt, source: p.source })) };
+  };
+
+  const failSubmit = (error: any) => {
     setOverlay(null);
     setSubmitting(false);
     if (error?.message?.includes('session has expired')) {
@@ -229,26 +334,18 @@ export default function NewReportScreen() {
   const actuallySubmit = async (confirmFlagged = false) => {
     setSubmitting(true);
     try {
-      let imageUrl: string | undefined;
-      if (photoData) {
-        if (uploaded.current && uploaded.current.uri === photoUri) {
-          imageUrl = uploaded.current.url;
-        } else {
-          setOverlay('upload');
-          imageUrl = await uploadPhotoBase64(photoData.base64, photoData.mime);
-          uploaded.current = { uri: photoUri, url: imageUrl };
-        }
-      }
+      const { urls, meta } = await ensureUploaded();
 
       setOverlay('check');
-      const created = await createReport({
+      const created = await submitReport({
         title,
         description,
         location,
         category,
         priority,
         anonymous,
-        imageUrl,
+        imageUrls: urls,
+        photoMeta: meta,
         confirmFlagged,
         ...(mapX !== null && mapY !== null ? { mapX, mapY } : {}),
       });
@@ -258,11 +355,11 @@ export default function NewReportScreen() {
 
       if (created.needsConfirmation) {
         Alert.alert(
-          'This may not be a campus issue',
-          `${created.reason}\n\nIf you submit anyway, an administrator will review it before it is shown to other students.`,
+          'Please double-check your report',
+          `Here's what we noticed: ${created.reason}\n\nIf you think this is a mistake, you can still send it to an administrator to review.`,
           [
             { text: 'Go back and edit', style: 'cancel' },
-            { text: 'Submit anyway', onPress: () => actuallySubmit(true) },
+            { text: 'Send to admin', onPress: () => actuallySubmit(true) },
           ]
         );
         return;
@@ -278,35 +375,29 @@ export default function NewReportScreen() {
     }
   };
 
-    const handleSubmit = async () => {
+  const handleSubmit = async () => {
     if (!title.trim() || !description.trim() || !location.trim()) {
       Alert.alert('Missing Fields', 'Please fill in all required fields including building name.');
       return;
     }
-    if (!photoData) {
-      Alert.alert('Photo required', 'Please add a photo of the issue before submitting.');
+    if (photos.length === 0) {
+      Alert.alert('Photo required', 'Please add at least one photo of the issue before submitting.');
       setStep(1);
       return;
     }
 
     setSubmitting(true);
     try {
-      let imageUrl: string | undefined;
-      if (uploaded.current && uploaded.current.uri === photoUri) {
-        imageUrl = uploaded.current.url;
-      } else {
-        setOverlay('upload');
-        imageUrl = await uploadPhotoBase64(photoData.base64, photoData.mime);
-        uploaded.current = { uri: photoUri, url: imageUrl };
-      }
+      const { urls, meta } = await ensureUploaded();
 
       setOverlay('check');
-      const result = await precheckReport({
+      const result = await precheckSubmission({
         title,
         description,
         location,
         category,
-        imageUrl,
+        imageUrls: urls,
+        photoMeta: meta,
         ...(mapX !== null && mapY !== null ? { mapX, mapY } : {}),
       });
 
@@ -328,8 +419,8 @@ export default function NewReportScreen() {
       }
 
       if (verdict.status === 'blocked') {
-        uploaded.current = null;
-        Alert.alert("This can't be submitted", verdict.message || 'Please submit a clear photo of the actual campus issue.');
+        uploaded.current.clear();
+        Alert.alert("This can't be submitted", verdict.message || 'Please submit clear photos of the actual campus issue.');
         return;
       }
 
@@ -438,34 +529,42 @@ export default function NewReportScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {step === 1 && (
           <View style={styles.card}>
-            <Text style={styles.label}>Photo Evidence *</Text>
-            {photoUri ? (
-              <View>
-                <Image source={{ uri: photoUri }} style={styles.photoPreview} />
-                <View style={styles.photoActions}>
-                  <TouchableOpacity style={styles.photoActionBtn} onPress={takePhoto}>
-                    <Ionicons name="camera-outline" size={16} color={theme.colors.primary} />
-                    <Text style={styles.photoActionText}>Retake</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.photoActionBtn} onPress={clearPhoto}>
-                    <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
-                    <Text style={[styles.photoActionText, { color: theme.colors.danger }]}>Remove</Text>
-                  </TouchableOpacity>
-                </View>
+            <Text style={styles.label}>
+              Photo Evidence * ({photos.length}/{MAX_PHOTOS})
+            </Text>
+
+            {photos.length > 0 && (
+              <View style={styles.thumbGrid}>
+                {photos.map((p) => (
+                  <View key={p.uri} style={styles.thumbWrap}>
+                    <Image source={{ uri: p.uri }} style={styles.thumb} />
+                    <TouchableOpacity style={styles.thumbRemove} onPress={() => removePhoto(p.uri)} hitSlop={8}>
+                      <Ionicons name="close" size={14} color="#fff" />
+                    </TouchableOpacity>
+                    <View style={styles.thumbTag}>
+                      <Text style={styles.thumbTagText}>{p.source === 'camera' ? 'Camera' : 'Gallery'}</Text>
+                    </View>
+                  </View>
+                ))}
               </View>
-            ) : (
+            )}
+
+            {photos.length < MAX_PHOTOS && (
               <View style={styles.photoPickRow}>
                 <TouchableOpacity style={styles.photoPickBtn} onPress={takePhoto}>
-                  <Ionicons name="camera-outline" size={30} color={theme.colors.primaryCyan} />
+                  <Ionicons name="camera-outline" size={28} color={theme.colors.primaryCyan} />
                   <Text style={styles.photoPickText}>Take Photo</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.photoPickBtn} onPress={pickPhoto}>
-                  <Ionicons name="image-outline" size={30} color={theme.colors.primaryCyan} />
+                  <Ionicons name="image-outline" size={28} color={theme.colors.primaryCyan} />
                   <Text style={styles.photoPickText}>From Gallery</Text>
                 </TouchableOpacity>
               </View>
             )}
-            <Text style={styles.helper}>Photos are automatically checked to make sure they show a real campus issue.</Text>
+
+            <Text style={styles.helper}>
+              Add 1 to {MAX_PHOTOS} photos. A close-up and a wider shot help the most. Gallery photos must have been taken in the last {GALLERY_MAX_AGE_HOURS} hours. Photos are checked automatically to make sure they show a real campus issue.
+            </Text>
 
             <Text style={styles.label}>Building Name / Location *</Text>
             <View style={styles.glassInput}>
@@ -591,7 +690,9 @@ export default function NewReportScreen() {
             <Text style={styles.reviewText}>
               Category: {REPORT_CATEGORY_LABELS[category]} • {REPORT_PRIORITY_LABELS[priority]}
             </Text>
-            <Text style={styles.reviewText}>Photo: {photoData ? 'Attached' : 'None'}</Text>
+            <Text style={styles.reviewText}>
+              Photos: {photos.length} attached
+            </Text>
             <Text style={styles.reviewText}>Map pin: {mapX !== null ? 'Set' : 'Not set'}</Text>
             <Text style={styles.reviewText}>Hidden from other students: {anonymous ? 'Yes' : 'No'}</Text>
             {signedIn && (
@@ -714,12 +815,14 @@ const styles = StyleSheet.create({
   input: { backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, padding: 12, fontSize: 14, color: theme.colors.text },
   glassInput: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(232,247,251,0.5)', borderWidth: 1, borderColor: 'rgba(10,60,88,0.2)', borderRadius: 24, paddingHorizontal: 14, height: 52, marginTop: 4 },
   glassText: { flex: 1, color: theme.colors.text, fontSize: 14 },
-  photoPreview: { width: '100%', height: 200, borderRadius: 16, backgroundColor: '#e7f6fa' },
-  photoActions: { flexDirection: 'row', gap: 16, marginTop: 8 },
-  photoActionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  photoActionText: { fontSize: 13, fontWeight: '600', color: theme.colors.primary },
+  thumbGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  thumbWrap: { width: '30%', aspectRatio: 1, borderRadius: 14, overflow: 'hidden', backgroundColor: '#e7f6fa' },
+  thumb: { width: '100%', height: '100%' },
+  thumbRemove: { position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(16,30,33,0.75)', alignItems: 'center', justifyContent: 'center' },
+  thumbTag: { position: 'absolute', left: 6, bottom: 6, backgroundColor: 'rgba(16,30,33,0.7)', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
+  thumbTagText: { color: '#fff', fontSize: 9.5, fontWeight: '700' },
   photoPickRow: { flexDirection: 'row', gap: 12 },
-  photoPickBtn: { flex: 1, height: 110, borderRadius: 20, borderWidth: 2, borderStyle: 'dashed', borderColor: 'rgba(70,195,219,0.4)', backgroundColor: '#e7f6fa', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  photoPickBtn: { flex: 1, height: 96, borderRadius: 20, borderWidth: 2, borderStyle: 'dashed', borderColor: 'rgba(70,195,219,0.4)', backgroundColor: '#e7f6fa', alignItems: 'center', justifyContent: 'center', gap: 6 },
   photoPickText: { fontSize: 12.5, fontWeight: '600', color: theme.colors.textSecondary },
   mapPinBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 16, padding: 12, marginTop: 4 },
   mapPinBtnText: { fontSize: 13, fontWeight: '600', color: theme.colors.text },

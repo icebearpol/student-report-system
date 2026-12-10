@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { aiEnabled, aiRequired, type DuplicateCandidate, type ModerationResult } from '../lib/aiModeration';
 import { moderate, blockedMessage, removeUpload, UNAVAILABLE_MESSAGE, HOLD_MESSAGE } from '../lib/moderate';
+import { readPhotos } from '../lib/photoRules';
 
 const HOUR_MS = 60 * 60 * 1000;
 const LOOKBACK_DAYS = 60;
@@ -156,9 +157,14 @@ function describeModeration(ai: ModerationResult) {
 }
 
 export async function precheck(req: Request, res: Response) {
-  const { title, description, location, category, imageUrl, mapX, mapY } = req.body;
+  const { title, description, location, category, mapX, mapY } = req.body;
   if (typeof title !== 'string' || typeof description !== 'string' || !title.trim() || !description.trim()) {
     return res.status(400).json({ error: 'Please describe the issue first.' });
+  }
+
+  const photos = readPhotos(req.body);
+  if ('error' in photos) {
+    return res.status(422).json({ error: photos.error });
   }
 
   const key = req.user ? `u:${req.user.sub}` : `ip:${req.ip}`;
@@ -177,10 +183,10 @@ export async function precheck(req: Request, res: Response) {
     ? await buildCandidates({ ...text, mapX, mapY })
     : { candidates: [] as DuplicateCandidate[], byId: new Map<string, PoolItem>() };
 
-  const ai = await moderate({ ...text, imageUrl }, built.candidates);
+  const ai = await moderate({ ...text, imageUrls: photos.urls }, built.candidates);
 
-    if (ai.status === 'blocked') {
-    removeUpload(imageUrl);
+  if (ai.status === 'blocked') {
+    photos.urls.forEach((url) => removeUpload(url));
     await prisma.auditLog.create({
       data: { userId: req.user?.sub, action: 'ai_blocked_report', detail: ai.flagReason || ai.summary },
     });

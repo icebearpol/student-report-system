@@ -54,6 +54,8 @@ export interface Report {
   authorId?: string | null;
   author?: ReportAuthor | null;
   alert?: ReportAlert | null;
+  photos?: string[];
+  photoMeta?: { takenAt: string | null; source: string }[] | null;
 }
 
 export interface ChatMessage {
@@ -247,4 +249,11 @@ export interface Insights {
 
 export function getInsights(period: InsightsPeriod, refresh = false): Promise<Insights> {
   return call<Insights>(`/admin/insights?period=${period}${refresh ? '&refresh=1' : ''}`);
+}
+
+export function holdReport(id: string, reason: string): Promise<Report> {
+  return call<Report>(`/reports/${id}/hold`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
 }

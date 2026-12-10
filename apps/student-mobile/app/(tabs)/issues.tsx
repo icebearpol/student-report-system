@@ -9,8 +9,8 @@ import {
   TextInput,
   Modal,
 } from 'react-native';
-import { useCallback, useMemo, useState } from 'react';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { getAllReports, getAnonymousReportIds, Report } from '@/lib/reports';
 import { getCurrentUser, AuthUser } from '@/lib/auth';
@@ -63,6 +63,7 @@ function createdTime(report: Report) {
 
 export default function IssuesScreen() {
   const router = useRouter();
+  const { q: incoming, t: stamp } = useLocalSearchParams<{ q?: string; t?: string }>();
   const [scope, setScope] = useState<'all' | 'mine'>('all');
   const [filter, setFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<SortValue>('smart');
@@ -74,6 +75,14 @@ export default function IssuesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [sortModalVisible, setSortModalVisible] = useState(false);
 
+    useEffect(() => {
+    if (typeof incoming === 'string' && incoming.length > 0) {
+      setSearch(incoming);
+      setScope('all');
+      setFilter('all');
+    }
+  }, [incoming, stamp]);
+  
   const load = useCallback(async () => {
     const currentUser = await getCurrentUser();
     setUser(currentUser);
@@ -110,15 +119,24 @@ export default function IssuesScreen() {
 
     result = filter === 'all' ? result : result.filter((r) => r.status === filter);
 
-    const q = search.trim().toLowerCase();
-    if (q) {
-      result = result.filter(
-        (r) =>
-          r.title.toLowerCase().includes(q) ||
-          (r.description || '').toLowerCase().includes(q) ||
-          (r.location || '').toLowerCase().includes(q) ||
-          categoryLabel(r.category).toLowerCase().includes(q)
-      );
+        const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length > 0) {
+      result = result.filter((r) => {
+        const anyReport = r as any;
+        const haystack = [
+          r.title,
+          r.description,
+          r.location,
+          categoryLabel(r.category),
+          STATUS_LABEL[r.status],
+          r.priority,
+          anyReport.anonymous ? '' : anyReport.author?.username || anyReport.author?.fullName,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return terms.every((term) => haystack.includes(term));
+      });
     }
 
     return [...result].sort((a, b) => {
@@ -182,6 +200,11 @@ export default function IssuesScreen() {
         )}
       </View>
 
+              {search.trim().length > 0 && !loading && (
+        <Text style={styles.resultCount}>
+          {data.length} result{data.length === 1 ? '' : 's'}
+        </Text>
+      )}
       {loading ? (
         <View style={styles.placeholder}>
           <ActivityIndicator />
@@ -294,6 +317,7 @@ export default function IssuesScreen() {
 }
 
 const styles = StyleSheet.create({
+  resultCount: { fontSize: 11.5, color: theme.colors.textSecondary, marginHorizontal: 20, marginBottom: 8 },
   container: { flex: 1, backgroundColor: theme.colors.background },
   scopeRow: { flexDirection: 'row', gap: 20, paddingHorizontal: 16, paddingTop: 14, borderBottomWidth: 1, borderBottomColor: '#dcebef' },
   scopeBtn: { paddingBottom: 10 },
